@@ -8,11 +8,11 @@ plugins {
     `maven-publish`
 }
 
-version = project.property("mod_version") as String
-group = project.property("maven_group") as String
+version = providers.gradleProperty("mod_version").get()
+group = providers.gradleProperty("maven_group").get()
 
 base {
-    archivesName = project.property("archives_base_name") as String
+    archivesName.set(providers.gradleProperty("archives_base_name").get())
 }
 
 repositories {
@@ -35,10 +35,10 @@ dependencies {
 }
 
 detekt {
-    parallel = true
+    parallel.set(true)
     config.setFrom(file("config/detekt/detekt.yml"))
-    buildUponDefaultConfig = true
-    autoCorrect = true
+    buildUponDefaultConfig.set(true)
+    autoCorrect.set(true)
 }
 
 tasks {
@@ -58,11 +58,11 @@ tasks {
     }
     compileJava {
         options.encoding = "UTF-8"
-        options.release = 25
+        options.release.set(25)
     }
     withType<KotlinJvmCompile>().configureEach {
         compilerOptions {
-            jvmTarget = JvmTarget.JVM_25
+            jvmTarget.set(JvmTarget.JVM_25)
         }
     }
     jar {
