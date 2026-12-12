@@ -69,7 +69,7 @@ class FluxDisplayPool(
             buffer.defer { recycle(runtime) }
         }
 
-        for ((id, state) in desired) {
+        for ([id, state] in desired) {
             val runtime = active[id]
             if (runtime != null && runtime.matches(state)) {
                 if (runtime.lastState != state) {

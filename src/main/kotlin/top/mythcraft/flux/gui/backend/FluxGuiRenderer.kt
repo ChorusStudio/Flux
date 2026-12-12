@@ -43,7 +43,7 @@ class FluxGuiRenderer(
         }
 
         // 设置新增/变化的组件（输入槽不覆盖，内容由玩家控制）
-        for ((slot, widget) in frame.widgets) {
+        for ([slot, widget] in frame.widgets) {
             if (slot in gui.excludedSlots || slot in frame.inputSlots) continue
             val prev = lastWidgets[slot]
             if (prev == null || !ItemStack.matches(prev.stack, widget.stack)) {
@@ -52,7 +52,7 @@ class FluxGuiRenderer(
         }
 
         lastHandlers.clear()
-        for ((slot, widget) in frame.widgets) {
+        for ([slot, widget] in frame.widgets) {
             lastHandlers[slot] = widget.handlers
         }
         lastWidgets.clear()

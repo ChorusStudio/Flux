@@ -35,7 +35,7 @@ public abstract class ServerCommonPacketListenerImplMixin implements ServerCommo
         if (player == null) {
             return;
         }
-        if (FluxVisibility.INSTANCE.filter(packet, player) == FluxVisibility.FilterResult.DENY) {
+        if (FluxVisibility.filter(packet, player) == FluxVisibility.FilterResult.DENY) {
             ci.cancel();
         }
     }

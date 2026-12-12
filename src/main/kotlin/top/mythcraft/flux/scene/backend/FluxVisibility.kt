@@ -38,6 +38,7 @@ object FluxVisibility {
      */
     fun registerFilter() = Unit
 
+    @JvmStatic
     fun filter(packet: Packet<*>, player: ServerPlayer): FilterResult {
         if (bypass.get()) return FilterResult.ALLOW
         if (packet is ClientboundBundlePacket) return handleBundle(packet, player)

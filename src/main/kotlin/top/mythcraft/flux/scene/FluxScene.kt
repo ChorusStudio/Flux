@@ -110,7 +110,7 @@ class FluxScene(private val sceneId: String) {
         toDestroy.clear()
 
         val stale = mutableListOf<UUID>()
-        for ((uuid, runtime) in canvases) {
+        for ([uuid, runtime] in canvases) {
             if (!runtime.activeThisTick) {
                 stale.add(uuid)
                 runtime.pool.destroy(buffer)
