@@ -1,5 +1,5 @@
 [versions]
-fabric-loom = "1.19-SNAPSHOT"
+fabric-loom = "1.19.7"
 kotlin = "2.5.0"
 detekt = "2.0.0-alpha.8"
 
