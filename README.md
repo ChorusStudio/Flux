@@ -13,7 +13,7 @@ Scene 部分衍生自 [FluxUI](https://github.com/wiyuka-owo/FluxUI)，已重写
 
 * **即时渲染**：在 Tick 循环中声明画面，底层处理 Display 实体的生成、更新、复用与销毁。
 * **按观众隔离**：场景按观众持有独立画布；菜单按玩家隔离；每台相机持有各自的任务。
-* **可见性过滤**：Display 实体默认仅向指定观众发送 spawn / data 包。
+* **观众可见性**：仅指定观众可追踪场景中的 Display，遵循原版追踪距离与区块规则。
 * **插值动画**：节点可设置 `interpolationTicks`，使用原版 Display 的 Transformation Interpolation。
 * **箱子 GUI**：声明式槽位与点击处理；状态变更后自动重绘。
 * **任务式运镜**：以隐身 Bat 为机位，内置飞向、跟随注视、抛物线等任务。
@@ -55,7 +55,7 @@ dependencies {
 
 ### 1. 场景（Scene）
 
-构造 `FluxScene` 即完成注册。每个仍在观看的玩家须在每 Tick 调用一次 `view`；连续未调用的观众将在下一帧销毁画布。不再使用时调用 `destroy()`。
+构造 `FluxScene` 即完成注册。每 Tick 用 `view` 声明个人画面，或用 `viewGroup` 声明共享画面。未声明的画布会在 Tick 末释放。不再使用场景时调用 `destroy()`。
 
 坐标系：`+x` 向右、`+y` 向上、`+z` 面向观察者。`text` 按中心放置；`rect` / `itemDisplay` 以 `(x, y)` 为原点向 `+x/+y` 生长；`topLeftRect` 以 `(x, y)` 为左上角向 `-y` 生长。`FluxColor` 构造顺序为 `(a, r, g, b)`。
 
@@ -97,6 +97,16 @@ class Overlay {
 ```
 
 `screenOrientation(yAxis, zAxis)` 的 `zAxis` 为屏幕法线（朝向观察者）。上例将画面放在视线前方并朝向玩家。世界对齐使用 `FluxCanvas.STANDARD_ORIENTATION`（请勿修改该常量）。禁止在 `content` 中直接 spawn / discard 或修改 transformation。水平网格见 `FluxGrid` / `FluxFade`。
+
+当多名玩家观看同一位置、朝向和内容的世界计分板时，可以每 Tick 为整组声明一次画面。
+
+```kotlin
+scene.viewGroup("red", redPlayers, boardCenter, FluxCanvas.STANDARD_ORIENTATION) {
+    text("title", "红队得分 $redScore")
+}
+```
+
+同一组共享一套 Display，成员必须在同一维度。玩家可以同时观看多个组和自己的个人画面。跟随每名玩家视线移动的 HUD 仍使用 `view`。
 
 ### 2. 箱子菜单（GUI）
 
@@ -178,7 +188,7 @@ class Flyover(private val player: ServerPlayer) {
 ## 注意事项
 
 1. **组件 / 节点 ID**：场景依赖 id 字符串追踪并复用 Display。同一 `group` 下 id 必须唯一。动态文本应使用固定 id（例如 `text("txt_count", "次数: $n")`），不得将变化的内容作为 id。
-2. **必须 destroy**：玩家离开、维度卸载或模组停用时调用 `FluxScene.destroy()` / `CinematicCamera.destroy()`，否则实体会残留。菜单在玩家关闭时自动触发 `onClose`。
+2. **释放资源**：整场结束时调用 `FluxScene.destroy()`。单个玩家退出共享场景时用 `removeViewer`，断线自动处理。相机使用完毕调用 `CinematicCamera.destroy()`。菜单在玩家关闭时自动触发 `onClose`。
 3. **view 与 tick**：场景须对每个仍在观看的观众每 Tick 调用 `view`；相机须每 Tick 调用 `camera.tick()`。未调用则分别视为观众离开、任务停止推进。
 4. **remember 顺序**：`remember` / `mutableStateOf` 按调用位置记忆，每帧顺序必须稳定。
 5. **Z-Fighting**：底层已通过 `zStep` 提供微小偏移，复杂共面内容仍应自行控制 z。

@@ -1,12 +1,13 @@
 package top.mythcraft.flux.scene.backend
 
 import com.mojang.math.Transformation
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet
 import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.Style
 import net.minecraft.server.level.ServerLevel
+import net.minecraft.server.level.ServerPlayer
 import net.minecraft.util.Brightness
 import net.minecraft.world.entity.Display
-import net.minecraft.world.entity.EntityTypes
 import net.minecraft.world.item.ItemDisplayContext
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.phys.Vec3
@@ -26,7 +27,7 @@ import kotlin.math.sign
  */
 class FluxDisplayPool(
     private val level: ServerLevel,
-    private val viewerUuid: UUID,
+    viewerUuid: UUID?,
     private var anchor: Vec3,
 ) {
     companion object {
@@ -56,10 +57,40 @@ class FluxDisplayPool(
             this.kind == state.kind && this.displays.size == count && this.displays.none(Display::isRemoved)
     }
 
+    private val members = if (viewerUuid == null) ObjectOpenHashSet<UUID>() else null
+    private val viewers: Set<UUID> = members ?: setOf(checkNotNull(viewerUuid))
     private val active = HashMap<String, NodeRuntime>()
     private val freeText = ArrayDeque<Display.TextDisplay>()
     private val freeItem = ArrayDeque<Display.ItemDisplay>()
     private val transformCache = HashMap<Display, Transformation>()
+
+    /** 仅在成员发生变化时记录已有实体，新增实体会在 addFreshEntity 时按新名单配对。 */
+    internal fun diffGroup(desired: Map<String, FluxNode.State>, next: Set<UUID>, buffer: FluxCommandBuffer) {
+        val current = checkNotNull(members)
+        if (current == next) {
+            diff(desired, buffer)
+            return
+        }
+        if (active.isEmpty() && freeText.isEmpty() && freeItem.isEmpty()) {
+            current.clear()
+            current.addAll(next)
+            diff(desired, buffer)
+            return
+        }
+
+        val removed = level.changedPlayers(current, next)
+        val added = level.changedPlayers(next, current)
+        val existing = buildList {
+            for (node in active.values) addAll(node.displays)
+            addAll(freeText)
+            addAll(freeItem)
+        }
+        current.clear()
+        current.addAll(next)
+        if (removed.isNotEmpty()) buffer.defer { level.refreshTracking(existing, removed, joining = false) }
+        diff(desired, buffer)
+        if (added.isNotEmpty()) buffer.defer { level.refreshTracking(existing, added, joining = true) }
+    }
 
     fun diff(desired: Map<String, FluxNode.State>, buffer: FluxCommandBuffer) {
         val gone = HashSet(active.keys)
@@ -126,8 +157,7 @@ class FluxDisplayPool(
             applyFull(runtime, state)
         }
         for (display in fresh) {
-            FluxVisibility.register(level.dimension(), display.id, viewerUuid)
-            level.addFreshEntity(display)
+            if (!level.addFreshEntity(display)) discard(display)
         }
     }
 
@@ -140,7 +170,6 @@ class FluxDisplayPool(
         val reused = takeUsable(free)
         if (reused != null) {
             position(reused)
-            FluxVisibility.register(level.dimension(), reused.id, viewerUuid)
             displays.add(reused)
         } else {
             val display = create()
@@ -150,7 +179,7 @@ class FluxDisplayPool(
     }
 
     private fun createText(): Display.TextDisplay {
-        val display = Display.TextDisplay(EntityTypes.TEXT_DISPLAY, level).apply {
+        val display = FluxTextDisplay(level, viewers).apply {
             brightnessOverride = HUD_BRIGHTNESS
             viewRange = VIEW_RANGE
             posRotInterpolationDuration = 0
@@ -160,7 +189,7 @@ class FluxDisplayPool(
     }
 
     private fun createItem(): Display.ItemDisplay {
-        val display = Display.ItemDisplay(EntityTypes.ITEM_DISPLAY, level).apply {
+        val display = FluxItemDisplay(level, viewers).apply {
             brightnessOverride = ITEM_PLANE_BRIGHTNESS
             itemTransform = ItemDisplayContext.FIXED
             viewRange = VIEW_RANGE
@@ -174,14 +203,9 @@ class FluxDisplayPool(
         while (free.isNotEmpty()) {
             val display = free.removeLast()
             if (!display.isRemoved) return display
-            forget(display)
+            transformCache.remove(display)
         }
         return null
-    }
-
-    private fun forget(display: Display) {
-        FluxVisibility.unregister(level.dimension(), display.id)
-        transformCache.remove(display)
     }
 
     private fun position(display: Display) {
@@ -192,8 +216,14 @@ class FluxDisplayPool(
     private fun recycle(runtime: NodeRuntime) {
         for (display in runtime.displays) {
             when (display) {
-                is Display.TextDisplay -> recycle(display, freeText) { flags = 0 }
-                is Display.ItemDisplay -> recycle(display, freeItem)
+                is Display.TextDisplay -> recycle(display, freeText) {
+                    flags = 0
+                    // 空闲实体仍可被新成员追踪，避免配对时带上已撤下的内容。
+                    if (members != null) text = BLANK
+                }
+                is Display.ItemDisplay -> recycle(display, freeItem) {
+                    if (members != null) itemStack = ItemStack.EMPTY
+                }
             }
         }
         runtime.displays.clear()
@@ -201,7 +231,7 @@ class FluxDisplayPool(
 
     private fun <T : Display> recycle(display: T, free: ArrayDeque<T>, extra: T.() -> Unit = {}) {
         if (display.isRemoved) {
-            forget(display)
+            transformCache.remove(display)
             return
         }
         if (free.size < MAX_POOL_SIZE) {
@@ -215,7 +245,7 @@ class FluxDisplayPool(
     }
 
     private fun discard(display: Display) {
-        forget(display)
+        transformCache.remove(display)
         if (!display.isRemoved) display.discard()
     }
 
@@ -341,5 +371,25 @@ class FluxDisplayPool(
             display.transformationInterpolationDelay = 0
             transformCache[display] = newT
         }
+    }
+}
+
+private fun ServerLevel.changedPlayers(from: Set<UUID>, other: Set<UUID>): List<ServerPlayer> = buildList {
+    val players = server.playerList
+    for (uuid in from) {
+        if (uuid in other) continue
+        val player = players.getPlayer(uuid) ?: continue
+        if (player.level() === this@changedPlayers) add(player)
+    }
+}
+
+private fun ServerLevel.refreshTracking(displays: List<Display>, players: List<ServerPlayer>, joining: Boolean) {
+    val trackers = chunkSource.chunkMap.entityMap
+    for (display in displays) {
+        if (display.isRemoved) continue
+        val tracker = trackers.get(display.id) ?: continue
+        // 配对读取 ServerEntity 缓存。先移除旧观众，应用本帧数据，再刷新缓存并配对新观众。
+        if (joining && display.entityData.isDirty) tracker.serverEntity.sendDirtyEntityData()
+        for (player in players) tracker.updatePlayer(player)
     }
 }

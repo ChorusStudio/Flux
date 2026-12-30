@@ -15,6 +15,22 @@ base {
     archivesName.set(providers.gradleProperty("archives_base_name").get())
 }
 
+loom {
+    accessWidenerPath.set(file("src/main/resources/flux.accesswidener"))
+    mods {
+        register("flux") { sourceSet(sourceSets.main.get()) }
+        register("flux_test") { sourceSet(sourceSets.test.get()) }
+    }
+    runs {
+        register("gameTest") {
+            server()
+            sourceSet.set("test")
+            jvmArguments.addAll("-Dfabric-api.gametest", "-Dfabric-api.gametest.report-file=reports/results.xml")
+            runDirectory.set(layout.buildDirectory.dir("gametest"))
+        }
+    }
+}
+
 repositories {
     mavenCentral()
     maven("https://libraries.minecraft.net/")

@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "flux_test",
+  "version": "1.0.0",
+  "entrypoints": {
+    "fabric-gametest": ["top.mythcraft.flux.scene.SceneGameTest"]
+  }
+}
