@@ -4,7 +4,7 @@
 
 | | 使用时 | 框架 |
 | --- | --- | --- |
-| **scene** | 对每个观众调用 `view`，在 lambda 中声明节点 | 与上一帧 diff，仅更新变化的 Display；spawn / discard 延迟到 `END_SERVER_TICK` |
+| **scene** | 对每个观众调用 `view`，或对每组调用 `viewGroup` | 每份画布独立 diff，实体变更在 `END_SERVER_TICK` 应用 |
 | **gui** | 在 `content` 中声明槽位与状态 | 仅重写变化的槽位；状态写入后自动重绘 |
 | **camera** | 每 Tick 调用 `camera.tick()` | Bat 的 spawn / discard 延迟到 `END_SERVER_TICK` |
 
@@ -12,9 +12,11 @@
 
 ## 场景
 
-`view` 的 lambda 仅收集节点状态，不修改实体。本 Tick 未对某玩家调用 `view` 时，其画布将在下一帧销毁。玩家断线时同样销毁。
+个人画布按玩家 UUID 隔离，共享画布按场景内的组 ID 隔离。每个组只执行一次内容块、一次节点 diff，并维护一个实体池。断线只移除对应玩家，空组和本帧未声明的组自动销毁。
 
 场景使用原版实体类型的临时 Display，通过 `broadcastToPlayer` 限制追踪者。原版继续检查追踪距离和区块可见性。场景实体不会随区块保存。
+
+组成员变化时，对已有实体（含空闲池）仅为离组和入组玩家调用 `TrackedEntity.updatePlayer`。先取消离组玩家的追踪，再应用节点变更，最后同步配对数据并加入新观众。新实体在加入世界时由原版建立追踪。
 
 `screenCenter` 相对实体位置漂移超过约 120 格时，框架传送该实体，而不销毁整个实体池。共面内容可使用 `zStep`；复杂重叠仍须自行错开 `z`。
 

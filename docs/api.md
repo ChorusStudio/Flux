@@ -6,14 +6,19 @@
 
 包：`top.mythcraft.flux.scene`
 
-对每个仍在观看的玩家，须于每 Tick 调用一次 `view`。连续未调用的观众将在下一帧销毁画布。不再使用时调用 `destroy()`。
+在服务端线程每 Tick 声明仍需显示的个人画面和分组画面。未声明的画布在 Tick 末销毁。不再使用场景时调用 `destroy()`。
 
 | 方法 | 说明 |
 | --- | --- |
 | `FluxScene(sceneId)` | 构造即注册。`sceneId` 仅用于日志 |
 | `view(player, screenCenter, orientation) { … }` | 声明该玩家本 Tick 的画面 |
-| `removeViewer(player)` | 立即销毁该玩家的画布 |
+| `viewGroup(groupId, viewers, screenCenter, orientation) { … }` | 为一组玩家声明一份画面，每 Tick 只执行一次内容块 |
+| `removeViewer(player)` | 移除该玩家的个人画布及本帧已声明的所有组成员资格，在 Tick 末生效 |
 | `destroy()` | 注销并释放全部实体（幂等） |
+
+`groupId: String` 在当前场景实例内标识一份共享画面，同 Tick 多次声明以最后一次为准。`viewers: Collection<ServerPlayer>` 按 UUID 去重，调用时读取成员，空集合释放该组。跨 `ServerLevel` 混用会抛出 `IllegalArgumentException`，整组迁移到另一维度会重建画布。
+
+玩家可以同时观看多个组及个人画面。共享要求世界坐标、朝向和内容相同，仍受原版追踪距离与区块可见性限制。`FluxCanvas.group` 仅用于组织画布内节点。
 
 `content` 仅声明节点，禁止在其中 spawn / discard 或修改 Display。
 

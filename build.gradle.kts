@@ -16,6 +16,7 @@ base {
 }
 
 loom {
+    accessWidenerPath.set(file("src/main/resources/flux.accesswidener"))
     mods {
         register("flux") { sourceSet(sourceSets.main.get()) }
         register("flux_test") { sourceSet(sourceSets.test.get()) }
