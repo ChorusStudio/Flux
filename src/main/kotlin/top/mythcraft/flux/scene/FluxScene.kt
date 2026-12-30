@@ -1,200 +1,190 @@
 package top.mythcraft.flux.scene
 
 import com.mojang.logging.LogUtils
-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet
+import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.phys.Vec3
-import org.joml.Matrix4d
-import org.slf4j.Logger
-import top.mythcraft.flux.scene.backend.FluxCommandBuffer
-import top.mythcraft.flux.scene.backend.FluxDisplayPool
+import top.mythcraft.flux.Flux
+import top.mythcraft.flux.drawing.FluxCanvas
+import top.mythcraft.flux.drawing.FluxPicture
+import top.mythcraft.flux.scene.backend.Audience
 import top.mythcraft.flux.scene.backend.FluxSceneRegistry
-import java.util.*
+import top.mythcraft.flux.scene.backend.Placement
+import top.mythcraft.flux.scene.backend.Viewer
+import java.util.UUID
 
 /**
- * 声明式显示场景：每 tick 调用 [view] 声明个人画面，或调用 [viewGroup] 声明共享画面，
- * 由 [FluxSceneRegistry] 在 `END_SERVER_TICK` 执行 diff 并应用到实体。
- *
- * 每个个人画面和每个分组各有一份独立画布。未声明或没有观众的画布自动销毁。
- * 构造即注册到 [FluxSceneRegistry]，用 [destroy] 显式注销并释放全部实体。
- *
- * @param sceneId 场景标识（仅用于日志与调试，不参与运行时隔离）
+ * 可提前构造，首次有效放置在服务器线程注册。每 Tick 续报，按放置键取最后一次有效声明。
+ * 共享放置传空集合会撤销本轮同键声明。非空集合中失效的会话被忽略，
+ * 全部失效时保留本轮已有声明，避免迟到的旧会话撤销新会话的放置。
  */
-class FluxScene(private val sceneId: String) {
-    companion object {
-        private const val REANCHOR_THRESHOLD_SQ = 104.0 * 104.0 // 画面原点约 120 格一跳。viewRange 2.5 ≈ 160
-    }
-
-    private val logger: Logger = LogUtils.getLogger()
-
-    private class CanvasRuntime(
-        var anchor: Vec3,
-        val pool: FluxDisplayPool,
-        val requested: MutableSet<UUID>? = null,
-        var content: (FluxCanvas.() -> Unit)? = null,
-        var screenCenter: Vec3 = Vec3.ZERO,
-        var orientation: Matrix4d = Matrix4d(),
-        var activeThisTick: Boolean = false,
+class FluxScene(val sceneId: String) : AutoCloseable {
+    private data class Key(val id: String, val owner: UUID? = null)
+    private class Request(
+        val level: ServerLevel,
+        val viewers: Audience,
+        val position: Vec3,
+        val orientation: FluxOrientation,
+        val content: (ServerLevel) -> FluxPicture,
     )
 
-    private val canvases = HashMap<UUID, CanvasRuntime>()
-    private val groups = HashMap<String, CanvasRuntime>()
-    private val toDestroy: MutableList<FluxDisplayPool> = mutableListOf()
-    private var consecutiveFailures = 0
-    private var destroyed = false
+    private var registered = false
+    private var pending = linkedMapOf<Key, Request>()
+    private var batch = linkedMapOf<Key, Request>()
+    private val placements = mutableMapOf<Key, Placement>()
+    private val failures = mutableMapOf<Key, Long>()
+    var isClosed = false
+        private set
 
-    // 渲染期复用的画布与基础矩阵，避免每观众每 tick 分配 FluxCanvas/Matrix4d
-    private val renderCanvas = FluxCanvas()
-    private val renderBase = Matrix4d()
+    fun place(id: String, viewers: Collection<ServerPlayer>, position: Vec3,
+              orientation: FluxOrientation = FluxOrientation.WORLD, content: FluxCanvas.() -> Unit) =
+        declare(Key(id), viewers, position, orientation) { Flux.picture(it.registryAccess(), content) }
 
-    init {
-        FluxSceneRegistry.register(this)
+    fun place(id: String, viewers: Collection<ServerPlayer>, position: Vec3,
+              picture: FluxPicture, orientation: FluxOrientation = FluxOrientation.WORLD) =
+        declare(Key(id), viewers, position, orientation) { picture }
+
+    fun place(id: String, viewer: ServerPlayer, position: Vec3,
+              orientation: FluxOrientation = FluxOrientation.WORLD, content: FluxCanvas.() -> Unit) =
+        declare(Key(id, viewer.uuid), listOf(viewer), position, orientation) { Flux.picture(it.registryAccess(), content) }
+
+    fun place(id: String, viewer: ServerPlayer, position: Vec3,
+              picture: FluxPicture, orientation: FluxOrientation = FluxOrientation.WORLD) =
+        declare(Key(id, viewer.uuid), listOf(viewer), position, orientation) { picture }
+
+    private fun checkOpen() {
+        check(!isClosed && (!registered || FluxSceneRegistry.onThread())) { "Scene unavailable: $sceneId" }
     }
 
-    /**
-     * 声明（更新）某个观众本 tick 的画面。每 tick 需对每个仍在观看的观众调用一次，
-     * 否则其画布会被当作「离开」而销毁。
-     *
-     * @param viewer 观众
-     * @param screenCenter 屏幕锚点（画布实体放置的位置；漂移超过阈值时传送该实体）
-     * @param orientation 屏幕朝向矩阵
-     * @param content 声明式内容块，在 [FluxCanvas] 上绘制本观众的画面
-     * @see FluxCanvas.screenOrientation
-     */
-    fun view(viewer: ServerPlayer, screenCenter: Vec3, orientation: Matrix4d, content: FluxCanvas.() -> Unit) {
-        if (destroyed) return
-        val runtime = canvases[viewer.uuid]
-        if (runtime == null || !runtime.pool.isSameLevel(viewer.level())) {
-            runtime?.let { toDestroy.add(it.pool) }
-            val created = CanvasRuntime(
-                screenCenter,
-                FluxDisplayPool(viewer.level(), viewer.uuid, screenCenter)
-            )
-            canvases[viewer.uuid] = created
-            fill(created, screenCenter, orientation, content)
-        } else {
-            fill(runtime, screenCenter, orientation, content)
-        }
-    }
-
-    /**
-     * 声明本 tick 共享同一世界坐标、朝向和内容的观众。每组仅绘制一次。
-     * [groupId] 在当前场景内有效，同 tick 重复调用以最后一次为准。空组或未声明的组会被释放。
-     * 可同时观看多个组和个人画面。观众必须位于同一个 ServerLevel。
-     */
-    fun viewGroup(
-        groupId: String,
-        viewers: Collection<ServerPlayer>,
-        screenCenter: Vec3,
-        orientation: Matrix4d,
-        content: FluxCanvas.() -> Unit
+    private fun declare(
+        key: Key, players: Collection<ServerPlayer>, position: Vec3,
+        orientation: FluxOrientation, content: (ServerLevel) -> FluxPicture,
     ) {
-        if (destroyed) return
-        val previous = groups[groupId]
-        val level = viewers.firstOrNull()?.level()
-        if (level == null) {
-            previous?.activeThisTick = false
+        checkOpen()
+        require(key.id.isNotBlank() && position.x.isFinite() && position.y.isFinite() && position.z.isFinite()) {
+            "Invalid placement $sceneId/$key"
+        }
+        check(FluxSceneRegistry.onThread()) { "Place on the running server thread: $sceneId" }
+        val viewers: Audience = linkedMapOf()
+        for (player in players) {
+            if (player.isRemoved) continue
+            val viewer = Viewer(player)
+            if (!viewer.current()) continue
+            viewers[viewer.id] = viewer
+        }
+        checkOpen()
+        if (viewers.isEmpty()) {
+            if (players.isEmpty()) pending.remove(key)
             return
         }
-        require(viewers.all { it.level() === level }) { "Group '$groupId' spans multiple levels" }
-        val runtime = if (previous == null || !previous.pool.isSameLevel(level)) {
-            previous?.let { toDestroy.add(it.pool) }
-            CanvasRuntime(
-                screenCenter,
-                FluxDisplayPool(level, null, screenCenter),
-                ObjectOpenHashSet()
-            ).also { groups[groupId] = it }
-        } else {
-            previous
+        val level = viewers.values.first().level
+        require(viewers.values.all { it.level === level }) { "Mixed worlds: $sceneId/$key" }
+        require(FluxSceneRegistry.owns(level)) { "Foreign server: $sceneId/$key" }
+        if (!registered) {
+            FluxSceneRegistry.register(this)
+            registered = true
         }
-        val requested = checkNotNull(runtime.requested)
-        requested.clear()
-        for (player in viewers) requested.add(player.uuid)
-        fill(runtime, screenCenter, orientation, content)
+        pending[key] = Request(level, viewers, position, orientation, content)
     }
 
-    private fun fill(
-        runtime: CanvasRuntime,
-        screenCenter: Vec3,
-        orientation: Matrix4d,
-        content: FluxCanvas.() -> Unit
-    ) {
-        runtime.content = content
-        runtime.screenCenter = screenCenter
-        runtime.orientation = orientation
-        runtime.activeThisTick = true
+    fun remove(id: String) {
+        checkOpen()
+        pending.remove(Key(id))
     }
 
-    /** 移除个人画面及本帧各组中的该观众，实体变更在 tick 末生效。 */
+    fun remove(id: String, viewer: ServerPlayer) {
+        checkOpen()
+        val key = Key(id, viewer.uuid)
+        if (pending[key]?.viewers?.get(viewer.uuid)?.matches(viewer) == true) pending.remove(key)
+    }
+
     fun removeViewer(viewer: ServerPlayer) {
-        if (destroyed) return
-        canvases.remove(viewer.uuid)?.let { toDestroy.add(it.pool) }
-        for (group in groups.values) group.requested?.remove(viewer.uuid)
+        checkOpen()
+        pending.values.forEach { it.viewers.revoke(viewer) }
     }
 
-    /** 销毁：注销 registry 并释放全部画布实体，之后不可再使用。幂等。 */
-    fun destroy() {
-        if (destroyed) return
-        destroyed = true
-        FluxSceneRegistry.unregister(this)
-        FluxSceneRegistry.queueDestroy(toDestroy)
-        FluxSceneRegistry.queueDestroy(canvases.values.map(CanvasRuntime::pool))
-        FluxSceneRegistry.queueDestroy(groups.values.map(CanvasRuntime::pool))
-        toDestroy.clear()
-        canvases.clear()
-        groups.clear()
+    private fun Audience.revoke(player: ServerPlayer) {
+        if (get(player.uuid)?.matches(player) == true) remove(player.uuid)
     }
 
-    internal fun render(buffer: FluxCommandBuffer) {
-        toDestroy.forEach { it.destroy(buffer) }
-        toDestroy.clear()
-
-        renderAll(canvases.values, buffer)
-        renderAll(groups.values, buffer)
+    fun clear() {
+        checkOpen()
+        pending.clear()
     }
 
-    private fun renderAll(runtimes: MutableCollection<CanvasRuntime>, buffer: FluxCommandBuffer) {
-        if (runtimes.isEmpty()) return
-        val iterator = runtimes.iterator()
-        while (iterator.hasNext()) {
-            val runtime = iterator.next()
-            val requested = runtime.requested
-            if (!runtime.activeThisTick || requested?.isEmpty() == true) {
-                iterator.remove()
-                runtime.pool.destroy(buffer)
-                continue
-            }
-            runtime.activeThisTick = false
-            if (runtime.anchor.distanceToSqr(runtime.screenCenter) > REANCHOR_THRESHOLD_SQ) {
-                runtime.pool.reanchor(runtime.screenCenter, buffer)
-                runtime.anchor = runtime.screenCenter
-            }
-            renderBase.identity()
-                .translate(
-                    runtime.screenCenter.x - runtime.anchor.x,
-                    runtime.screenCenter.y - runtime.anchor.y,
-                    runtime.screenCenter.z - runtime.anchor.z
-                )
-                .mul(runtime.orientation)
-            renderCanvas.begin(renderBase)
-            runtime.content?.invoke(renderCanvas)
-            if (requested == null) {
-                runtime.pool.diff(renderCanvas.nodes, buffer)
-            } else {
-                runtime.pool.diffGroup(renderCanvas.nodes, requested, buffer)
-            }
+    internal fun disconnect(player: ServerPlayer) {
+        removeViewer(player)
+        batch.values.forEach { it.viewers.revoke(player) }
+        placements.values.forEach { it.allowed.revoke(player) }
+    }
+
+    internal fun unload(level: ServerLevel) {
+        pending.values.removeIf { it.level === level }
+        batch.values.filter { it.level === level }.forEach { it.viewers.clear() }
+        placements.entries.removeIf { (_, placement) ->
+            (placement.level === level).also { if (it) placement.close() }
         }
     }
 
-    internal fun noteFailure(e: Exception): Boolean {
-        consecutiveFailures++
-        if (consecutiveFailures == 1 || consecutiveFailures % 100 == 0) {
-            logger.error("An error occurred while FluxScene '$sceneId' rendering", e)
-        }
-        return consecutiveFailures >= 3
+    internal fun freeze() {
+        val old = batch
+        batch = pending
+        pending = old
     }
 
-    internal fun noteSuccess() {
-        consecutiveFailures = 0
+    internal fun render() {
+        placements.entries.removeIf { (key, placement) ->
+            (batch[key]?.level !== placement.level).also { if (it) placement.close() }
+        }
+        failures.keys.retainAll(batch.keys)
+        try {
+            for ((key, request) in batch) {
+                if (isClosed) break
+                try {
+                    submit(key, request)
+                } catch (error: Exception) {
+                    placements.remove(key)?.close()
+                    val now = System.nanoTime()
+                    val last = failures[key]
+                    if (last == null || now - last > 5_000_000_000L) {
+                        failures[key] = now
+                        LOG.error("Flux scene $sceneId, placement $key", error)
+                    }
+                }
+            }
+        } finally {
+            batch.clear()
+        }
+    }
+
+    private fun submit(key: Key, request: Request) {
+        val viewers = request.viewers
+        viewers.values.removeIf { !it.current() }
+        val picture = if (viewers.isEmpty()) null else request.content(request.level)
+        if (isClosed) return
+        viewers.values.removeIf { !it.current() }
+        val level = request.level
+        if (picture == null || viewers.isEmpty() || level.server.getLevel(level.dimension()) !== level) {
+            placements.remove(key)?.close()
+            return
+        }
+        val placement = placements.getOrPut(key) { Placement(level) }
+        placement.show(viewers, request.position, request.orientation, picture)
+    }
+
+    override fun close() {
+        if (isClosed) return
+        checkOpen()
+        isClosed = true
+        if (registered) FluxSceneRegistry.unregister(this)
+        pending.clear()
+        batch.values.forEach { it.viewers.clear() }
+        placements.values.forEach { it.close() }
+        placements.clear()
+        failures.clear()
+    }
+
+    private companion object {
+        val LOG = LogUtils.getLogger()
     }
 }

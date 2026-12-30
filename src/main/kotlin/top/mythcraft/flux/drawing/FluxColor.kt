@@ -1,4 +1,4 @@
-package top.mythcraft.flux.scene
+package top.mythcraft.flux.drawing
 
 import net.minecraft.util.ARGB
 
@@ -17,10 +17,10 @@ data class FluxColor(
     val b: Int,
 ) {
     init {
-        require(a in 0..255)
-        require(r in 0..255)
-        require(g in 0..255)
-        require(b in 0..255)
+        require(a in 0..255) { "Invalid a=$a, expected 0..255" }
+        require(r in 0..255) { "Invalid r=$r, expected 0..255" }
+        require(g in 0..255) { "Invalid g=$g, expected 0..255" }
+        require(b in 0..255) { "Invalid b=$b, expected 0..255" }
     }
 
     fun toArgb(): Int = ARGB.color(a, r, g, b)

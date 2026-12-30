@@ -2,71 +2,88 @@
 
 接入步骤与完整示例见 [README](../README.md)。本页列出公共调用。请勿直接使用 `scene/backend`、`gui/backend` 与 mixin。
 
-## 场景
+## 独立绘制
 
-包：`top.mythcraft.flux.scene`
+`top.mythcraft.flux.drawing.FluxDrawing(level)` 在所属服务器线程上同步工作，无需创建 Scene。
 
-在服务端线程每 Tick 声明仍需显示的个人画面和分组画面。未声明的画布在 Tick 末销毁。不再使用场景时调用 `destroy()`。
+| 调用 | 行为 |
+|---|---|
+| `draw { ... }` / `draw(picture)` | 完整替换内容。同键、同物理类型原地更新，省略键退出，不跨键回收 |
+| `displays` | 按声明顺序的只读 Map。旧 Map 保留成员引用，仍在用的对象会继续更新 |
+| `structureVersion` | 提交成功后，有序键或对象引用变化时加一。仅改属性不变 |
+| `snapshot()` | 最近一次成功声明的局部图形，可重复放置。也可以用 `top.mythcraft.flux.Flux.picture { ... }` 独立构建 |
+| `clear()` / `close()` | 清空后可重画。关闭前解绑并释放旧引用，关闭后仅允许查看成员、版本、关闭状态或再次关闭 |
 
-| 方法 | 说明 |
-| --- | --- |
-| `FluxScene(sceneId)` | 构造即注册。`sceneId` 仅用于日志 |
-| `view(player, screenCenter, orientation) { … }` | 声明该玩家本 Tick 的画面 |
-| `viewGroup(groupId, viewers, screenCenter, orientation) { … }` | 为一组玩家声明一份画面，每 Tick 只执行一次内容块 |
-| `removeViewer(player)` | 移除该玩家的个人画布及本帧已声明的所有组成员资格，在 Tick 末生效 |
-| `destroy()` | 注销并释放全部实体（幂等） |
+禁止修改借用对象或将它们加入世界。回调或几何准备失败时旧画面保留。setter 异常可能导致部分对象已更新，此时不发布新快照。下一次成功绘制会替换受损模板，外部绑定应重新检查版本。
 
-`groupId: String` 在当前场景实例内标识一份共享画面，同 Tick 多次声明以最后一次为准。`viewers: Collection<ServerPlayer>` 按 UUID 去重，调用时读取成员，空集合释放该组。跨 `ServerLevel` 混用会抛出 `IllegalArgumentException`，整组迁移到另一维度会重建画布。
+### 外部系统借用模板
 
-玩家可以同时观看多个组及个人画面。共享要求世界坐标、朝向和内容相同，仍受原版追踪距离与区块可见性限制。`FluxCanvas.group` 仅用于组织画布内节点。
-
-`content` 仅声明节点，禁止在其中 spawn / discard 或修改 Display。
-
-### 朝向与坐标
-
-`screenCenter` 为画布锚点（实体放置位置）。`orientation` 决定屏幕朝向：
-
-- 面向玩家：`FluxCanvas.screenOrientation(上方向, 法线)`。法线朝向观察者。将画面置于视线前方的写法见 README（`zAxis = -look`）。
-- 与世界对齐：`FluxCanvas.STANDARD_ORIENTATION`。请勿修改该常量。
-
-画布局部坐标：`+x` 向右，`+y` 向上，`+z` 面向观察者。
-
-| 节点 | 原点 |
-| --- | --- |
-| `text` | 中心 |
-| `rect` / `itemDisplay` | `(x, y)`，向 `+x/+y` 生长 |
-| `topLeftRect` | `(x, y)` 为左上角，向 `-y` 生长 |
-
-`FluxColor(a, r, g, b)`，各通道范围为 `0..255`。构造顺序为 ARGB，而非 RGBA。
-
-### 节点
-
-同一画布内 id 必须稳定且唯一。循环中使用 `"item_$index"`。动态文本应使用固定 id，例如 `text("count", "次数: $n")`；若将变化的内容作为 id，框架会将其视为新实体。
-
-`group("wall") { text("seg") }` 的实际 id 为 `wall/seg`。`group` 同时隔离矩阵栈。
+下例中的 `replace` 和 `unbind` 由下游提供。前者同步替换整组引用并释放退出的成员，后者幂等解除整组绑定。假设消费者能观察已绑定对象的属性更新。如果它只复制属性，还需要自行同步内容，不能依赖结构版本判断内容是否变化。
 
 ```kotlin
-zStep(0.01f)
-group("panel") {
-    transform { translate(0f, -0.5f, 0f) }
-    text("title", "Hello") { x = 0.0; y = 1.0; scale = 0.4f }
-    rect("bar", 2f, 0.2f, FluxColor(200, 80, 80, 80)) { x = -1.0 }
+class HealthBar(
+    level: ServerLevel,
+    private val replace: (Map<String, Display>) -> Unit,
+    private val unbind: () -> Unit,
+) : AutoCloseable {
+    private val drawing = FluxDrawing(level)
+    private var boundVersion: Long? = null
+
+    fun update(health: Int) {
+        drawing.draw { text("hp", health.toString()) }
+        val version = drawing.structureVersion
+        if (version != boundVersion) {
+            replace(drawing.displays)
+            boundVersion = version
+        }
+    }
+
+    override fun close() {
+        if (drawing.isClosed) return
+        unbind()
+        drawing.close()
+    }
 }
 ```
 
-`transform` 内可调用 `translate`、`rotateX` / `rotateY` / `rotateZ`、`scale`、`skew`，旋转与切变单位为度。`zStep` 使后续节点的 z 自动累加，用于减轻共面 z-fighting。
+在所属服务端线程调用。首次更新一定绑定。绘制或替换失败时异常向上传播，绑定版本不前移，下次重新调用 `update`。若消费者已部分替换，重试必须能覆盖部分结果。解绑失败时先保留模板，修复后重试关闭。宿主或世界更换前关闭旧实例。
 
-| 调用 | 说明 |
-| --- | --- |
-| `text(id, text) { … }` | 默认 `scale = 0.45`、`opacity = 255`、`align = CENTER` |
-| `rect(id, width, height, color) { … }` | 纯色矩形 |
-| `topLeftRect(id, x, y, width, height, color) { … }` | 以左上角定位 |
-| `itemDisplay(id, width, height, color) { … }` | 染色玻璃板，模型为 `flux:ui_plane_<color>_<alpha>` |
-| `triangle(id, p1, p2, p3, color) { … }` | 由三块 TextDisplay 拼合 |
+### FluxCanvas
 
-节点配置块中还可设置 `z`、`billboard`、`seeThrough`、`interpolationTicks`（`0` 表示瞬间到位）。文本对齐为 `FluxNode.Align.LEFT` / `CENTER` / `RIGHT`。
+以格为单位，右、上、朝向观察者为正方向。使用稳定业务 ID，禁止空白、`/` 和 `#`。同级名称不可重复。作用域对象仅在回调期间有效。
 
-水平网格：`FluxGrid.draw(canvas, player, anchor, yLevel, color, idPrefix) { size, color -> rect("cell", size, size, color) }`。按距离计算 alpha 可使用 `FluxFade.calculateFadeAlpha`。
+| DSL | 行为 |
+|---|---|
+| `text(id, string)` / `textDisplay(id, component)` | 中心定位。支持字体、缩放、背景、透明度、对齐、阴影及穿墙 |
+| `rect(id, width, height, color)` / `topLeftRect(id, x, y, width, height, color)` | 左下或左上定位，显式坐标与样式偏移相加。宽高必须为正 |
+| `itemPlane(id, width, height, color)` | 原 1.x 色板平面，需要对应资源包 |
+| `itemDisplay(id, stack)` | 原生物品，支持缩放和显示上下文 |
+| `triangle(id, p1, p2, p3, color)` | 三个非共线点，展开为 `id#0`、`id#1`、`id#2` |
+| `group(id) { ... }` / `draw(id, picture) { ... }` | 分组或嵌入，子键为 `id/child` |
+| `transform { ... }` / `font(...)` / `zStep(...)` | 修改当前作用域。变换后乘，角度为度，步长默认 0 |
+
+`FluxColor(a, r, g, b)` 各通道为 0 至 255。图元默认 `billboard = FIXED`、`interpolationTicks = 0`。
+
+独立绘制和场景 DSL 自动使用所属世界的注册表。单独构建含注册表引用的图形时使用 `Flux.picture(level.registryAccess()) { ... }`。富文本和物品栈中覆盖默认值的原版持久组件由对应 codec 复制，物品模型标识符可共享。第三方组件、非持久组件和物品原型值须保持不可变。编码不受支持时绘制会失败。
+
+## 场景
+
+可以提前构造 `top.mythcraft.flux.scene.FluxScene(sceneId)`。首次有效放置时在服务器主线程注册，场景操作在该线程执行。每个实例独立，名称仅供日志。停服自动关闭已注册的实例，再次开服需新建。
+
+| 调用 | 行为 |
+|---|---|
+| `place(id, viewer, position, orientation) { ... }` | 个人放置，按玩家 UUID 和 ID 隔离 |
+| `place(id, viewers, position, orientation) { ... }` | 共享放置，观众必须同世界，去重后共用一组实体 |
+| `place(id, viewer(s), position, picture, orientation)` | 直接复用局部描述，实体及插值历史仍由放置独占 |
+| `remove(id)` / `remove(id, viewer)` | 取消本轮共享或个人声明 |
+| `removeViewer(viewer)` / `clear()` | 撤下该玩家或全部已收集声明，后续允许重新声明 |
+| `close()` | 幂等关闭，撤销授权并排队清理 |
+
+朝向默认 `FluxOrientation.WORLD`。使用 `facing(up, normal)` 构造朝向，或用 `of(matrix)` 复制无平移和透视的矩阵。远距投影的局部偏移放在 `transform` 中。
+
+每轮同键最后一次有效声明生效。结算开始后提交的普通声明进入下一轮。断线、重生和换世界后使用新玩家状态重新声明。单个放置回调抛错会撤下该放置。
+
+共享放置传入 `emptyList()` 等同于 `remove(id)`，撤销本轮已有的共享声明。非空集合会过滤失效会话，若全部失效则忽略这次调用，保留本轮已有的同键声明。它不会为上一轮续期。结算时没有有效观众或没有续报会释放整个放置。仍有观众但绘制内容为空时允许保留实体池。
 
 ## 菜单
 

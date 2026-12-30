@@ -2,8 +2,8 @@ package top.mythcraft.flux.border
 
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.phys.Vec3
-import top.mythcraft.flux.scene.FluxCanvas
-import top.mythcraft.flux.scene.FluxColor
+import top.mythcraft.flux.drawing.FluxCanvas
+import top.mythcraft.flux.drawing.FluxColor
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor

@@ -1,11 +1,11 @@
-package top.mythcraft.flux.scene.backend
+package top.mythcraft.flux.drawing
 
 import net.minecraft.core.component.DataComponents
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.Items
 import org.joml.Matrix4d
 import top.mythcraft.flux.FluxModReference
-import top.mythcraft.flux.scene.FluxColor
+
 
 /**
  * 平面材质与单位几何：把 [FluxColor]（+透明度）烘焙成染色玻璃板 [ItemStack] 并提供矩形/三角形拼合用的单位变换与剪切矩阵。

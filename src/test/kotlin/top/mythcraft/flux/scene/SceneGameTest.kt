@@ -7,7 +7,9 @@ import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.entity.Display
 import net.minecraft.world.phys.Vec3
-import top.mythcraft.flux.scene.backend.FluxCommandBuffer
+import top.mythcraft.flux.drawing.FluxColor
+import top.mythcraft.flux.drawing.FluxDrawing
+import top.mythcraft.flux.scene.backend.FluxSceneRegistry
 
 @Suppress("DEPRECATION") // GameTestHelper 提供的带有真实连接和追踪状态的测试玩家。
 class SceneGameTest {
@@ -30,16 +32,69 @@ class SceneGameTest {
     }
 
     @GameTest
+    fun drawingSnapshots(helper: GameTestHelper) {
+        val drawing = FluxDrawing(helper.level)
+        val source = Component.literal("one")
+        drawing.draw { textDisplay("hp", source) }
+        val picture = drawing.snapshot()
+        val first = drawing.displays
+        val label = first.getValue("hp") as Display.TextDisplay
+        val version = drawing.structureVersion
+        source.append(" changed")
+        drawing.draw { text("hp", "two") }
+        check(label.text.string == "two" && drawing.displays.getValue("hp") === label)
+        check(drawing.structureVersion == version)
+        drawing.draw(picture)
+        check(label.text.string == "one")
+        val failure = runCatching {
+            drawing.draw { group("bar") { text("hp", "bad") { opacity = 256 } } }
+        }.exceptionOrNull()
+        check(failure is IllegalArgumentException)
+        check(listOf("bar/hp", "opacity", "256").all { it in failure.message.orEmpty() }) { failure.toString() }
+        check(drawing.snapshot() === picture && drawing.structureVersion == version)
+        drawing.draw {
+            text("title", "new")
+            text("hp", "three")
+        }
+        check(first.keys.toList() == listOf("hp") && label.text.string == "three")
+        check(drawing.structureVersion == version + 1)
+        drawing.close()
+        drawing.close()
+        check(drawing.displays.isEmpty() && drawing.structureVersion == version + 2)
+        helper.succeed()
+    }
+
+    @GameTest
+    fun emptyAndInvalidAudience(helper: GameTestHelper) {
+        val center = helper.absoluteVec(Vec3(3.0, 2.0, 3.0))
+        val current = helper.viewerAt(center)
+        val stale = helper.viewerAt(center)
+        stale.discard()
+        check(stale.isRemoved)
+        val draws = mutableListOf<String>()
+        FluxScene("audience").use { scene ->
+            scene.place("keep", listOf(current), center) { draws.add("keep") }
+            scene.place("keep", listOf(stale), center) { draws.add("stale") }
+            scene.place("cancel", listOf(current), center) { draws.add("cancel") }
+            scene.place("cancel", emptyList(), center) { draws.add("empty") }
+            scene.freeze()
+            scene.render()
+            check(draws == listOf("keep")) { draws.toString() }
+        }
+        helper.succeed()
+    }
+
+    @GameTest
     fun sharedVisibility(helper: GameTestHelper) {
         val center = helper.absoluteVec(Vec3(3.0, 2.0, 3.0))
         val a = helper.viewerAt(center)
         val b = helper.viewerAt(center)
         val c = helper.viewerAt(center)
         val scene = FluxScene("group")
-        val orientation = FluxCanvas.STANDARD_ORIENTATION
+        val orientation = FluxOrientation.WORLD
         var draws = 0
         fun shared(players: List<ServerPlayer>, label: String?) {
-            scene.viewGroup("team", players, center, orientation) {
+            scene.place("team", players, center, orientation) {
                 draws++
                 if (label != null) text("label", label)
             }
@@ -77,7 +132,7 @@ class SceneGameTest {
         }
         helper.runAfterDelay(9) {
             check(original.isRemoved && draws == 5)
-            scene.destroy()
+            scene.close()
             helper.succeed()
         }
     }
@@ -88,20 +143,21 @@ class SceneGameTest {
         val a = helper.viewerAt(center)
         val b = helper.viewerAt(center)
         val scene = FluxScene("layers")
-        val orientation = FluxCanvas.STANDARD_ORIENTATION
-        val commands = FluxCommandBuffer()
+        val orientation = FluxOrientation.WORLD
+
         fun flush() {
-            scene.render(commands)
-            commands.flush()
+            scene.freeze()
+            scene.render()
+            FluxSceneRegistry.drain()
         }
         helper.runAfterDelay(3) {
             a.receiveChunks()
             b.receiveChunks()
-            scene.viewGroup("team", listOf(a), center, orientation) { text("id", "old") }
+            scene.place("team", listOf(a), center, orientation) { text("id", "old") }
             flush()
-            scene.viewGroup("team", listOf(a, b), center, orientation) { text("id", "new") }
-            scene.viewGroup("other", listOf(b), center, orientation) { text("id", "other") }
-            scene.view(a, center, orientation) { text("id", "personal") }
+            scene.place("team", listOf(a, b), center, orientation) { text("id", "new") }
+            scene.place("other", listOf(b), center, orientation) { text("id", "other") }
+            scene.place("main", a, center, orientation) { text("id", "personal") }
             flush()
             val displays = helper.level.getEntitiesOfClass(Display.TextDisplay::class.java, a.boundingBox.inflate(1.0))
             val team = displays.single { it.text.string == "new" }
@@ -119,7 +175,7 @@ class SceneGameTest {
             check("new" in labels && "old" !in labels)
             flush()
             check(displays.all { it.isRemoved })
-            scene.destroy()
+            scene.close()
             helper.succeed()
         }
     }
@@ -130,9 +186,9 @@ class SceneGameTest {
         val viewer = helper.viewerAt(center)
         val other = helper.viewerAt(center)
         val scene = FluxScene("personal")
-        fun draw() = scene.view(viewer, center, FluxCanvas.STANDARD_ORIENTATION) {
+        fun draw() = scene.place("main", viewer, center, FluxOrientation.WORLD) {
             text("label", "private")
-            itemDisplay("plane", 1f, 1f, FluxColor(255, 255, 255, 255))
+            itemPlane("plane", 1f, 1f, FluxColor(255, 255, 255, 255))
         }
         helper.runAfterDelay(3) {
             viewer.receiveChunks()
@@ -147,7 +203,7 @@ class SceneGameTest {
                 check(!other.tracks(display)) { "Non-viewer tracked ${display.type}" }
                 check(!display.shouldBeSaved())
             }
-            scene.destroy()
+            scene.close()
             helper.runAfterDelay(1) {
                 check(displays.all { it.isRemoved })
                 helper.succeed()

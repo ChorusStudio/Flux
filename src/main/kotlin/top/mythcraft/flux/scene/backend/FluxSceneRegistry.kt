@@ -1,73 +1,78 @@
 package top.mythcraft.flux.scene.backend
 
+import com.mojang.logging.LogUtils
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLevelEvents
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents
+import net.minecraft.server.MinecraftServer
+import net.minecraft.server.level.ServerLevel
+import net.minecraft.world.entity.Display
 import top.mythcraft.flux.scene.FluxScene
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicBoolean
 
-object FluxSceneRegistry {
-    private val scenes = CopyOnWriteArrayList<FluxScene>()
-    private val buffer = FluxCommandBuffer()
-    private val destroyQueue = ArrayDeque<FluxDisplayPool>()
+internal object FluxSceneRegistry {
+    private val logger = LogUtils.getLogger()
+    private val scenes = linkedSetOf<FluxScene>()
+    private val cleanup = ArrayDeque<Display>()
+    private var server: MinecraftServer? = null
 
-    private val initialized = AtomicBoolean(false)
-
-    internal fun init() {
-        if (!initialized.compareAndSet(false, true)) return
+    fun init() {
+        ServerLifecycleEvents.SERVER_STARTING.register { server = it }
         ServerTickEvents.END_SERVER_TICK.register { tick() }
-        ServerLifecycleEvents.SERVER_STOPPING.register { shutdown() }
         ServerPlayConnectionEvents.DISCONNECT.register { handler, _ ->
-            scenes.forEach { scene -> scene.removeViewer(handler.player) } // 清理画布
+            for (scene in scenes) scene.disconnect(handler.player)
+        }
+        ServerLevelEvents.UNLOAD.register { _, level ->
+            for (scene in scenes) scene.unload(level)
+        }
+        ServerLifecycleEvents.SERVER_STOPPING.register {
+            scenes.toList().forEach { it.close() }
+            server = null
+            drain()
+        }
+        ServerLifecycleEvents.SERVER_STOPPED.register {
+            drain()
+            cleanup.clear()
         }
     }
 
-    internal fun register(scene: FluxScene) {
+    fun owns(level: ServerLevel) = level.server === server
+    fun onThread() = server?.isSameThread == true
+
+    fun register(scene: FluxScene) {
+        check(server?.isSameThread == true) { "Create FluxScene on the running server thread" }
         scenes.add(scene)
     }
 
-    internal fun unregister(scene: FluxScene) {
+    fun unregister(scene: FluxScene) {
         scenes.remove(scene)
     }
 
-    internal fun queueDestroy(pools: Collection<FluxDisplayPool>) {
-        destroyQueue.addAll(pools)
+    fun discardLater(display: Display) {
+        (display as RestrictedDisplay).revoke()
+        if (!display.isRemoved) cleanup.addLast(display)
+    }
+
+    internal fun drain() {
+        repeat(cleanup.size) {
+            val entity = cleanup.removeFirst()
+            try {
+                if (!entity.isRemoved) entity.discard()
+            } catch (error: Exception) {
+                cleanup.addLast(entity)
+                logger.error("Failed to remove Flux display ${entity.id}", error)
+            }
+        }
     }
 
     private fun tick() {
+        val current = scenes.toList()
+        current.forEach { it.freeze() }
         try {
-            drainDestroyQueue()
-            for (scene in scenes) {
-                // 连续失败则销毁场景；日志限频
-                try {
-                    scene.render(buffer)
-                    scene.noteSuccess()
-                } catch (e: Exception) {
-                    if (scene.noteFailure(e)) {
-                        scene.destroy()
-                    }
-                }
-            }
-            drainDestroyQueue()
+            drain()
+            for (scene in current) scene.render()
         } finally {
-            buffer.flush()
-        }
-    }
-
-    private fun shutdown() {
-        for (scene in scenes) {
-            scene.destroy()
-        }
-        drainDestroyQueue()
-        buffer.flush()
-        buffer.clear()
-    }
-
-    private fun drainDestroyQueue() {
-        while (destroyQueue.isNotEmpty()) {
-            val pool = destroyQueue.removeFirst()
-            pool.destroy(buffer)
+            drain()
         }
     }
 }
