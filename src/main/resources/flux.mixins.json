@@ -4,8 +4,7 @@
   "package": "top.mythcraft.flux.mixin",
   "compatibilityLevel": "JAVA_25",
   "mixins": [
-    "BatCameraMixin",
-    "ServerCommonPacketListenerImplMixin"
+    "BatCameraMixin"
   ],
   "client": [],
   "injectors": {

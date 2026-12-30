@@ -13,7 +13,7 @@ Scene 部分衍生自 [FluxUI](https://github.com/wiyuka-owo/FluxUI)，已重写
 
 * **即时渲染**：在 Tick 循环中声明画面，底层处理 Display 实体的生成、更新、复用与销毁。
 * **按观众隔离**：场景按观众持有独立画布；菜单按玩家隔离；每台相机持有各自的任务。
-* **可见性过滤**：Display 实体默认仅向指定观众发送 spawn / data 包。
+* **观众可见性**：仅指定观众可追踪场景中的 Display，遵循原版追踪距离与区块规则。
 * **插值动画**：节点可设置 `interpolationTicks`，使用原版 Display 的 Transformation Interpolation。
 * **箱子 GUI**：声明式槽位与点击处理；状态变更后自动重绘。
 * **任务式运镜**：以隐身 Bat 为机位，内置飞向、跟随注视、抛物线等任务。

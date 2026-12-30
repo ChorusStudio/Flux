@@ -16,7 +16,6 @@ object FluxSceneRegistry {
 
     internal fun init() {
         if (!initialized.compareAndSet(false, true)) return
-        FluxVisibility.registerFilter()
         ServerTickEvents.END_SERVER_TICK.register { tick() }
         ServerLifecycleEvents.SERVER_STOPPING.register { shutdown() }
         ServerPlayConnectionEvents.DISCONNECT.register { handler, _ ->
@@ -63,7 +62,6 @@ object FluxSceneRegistry {
         drainDestroyQueue()
         buffer.flush()
         buffer.clear()
-        FluxVisibility.clear()
     }
 
     private fun drainDestroyQueue() {
