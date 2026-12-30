@@ -6,7 +6,6 @@ import net.minecraft.network.chat.Style
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.util.Brightness
 import net.minecraft.world.entity.Display
-import net.minecraft.world.entity.EntityTypes
 import net.minecraft.world.item.ItemDisplayContext
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.phys.Vec3
@@ -26,7 +25,7 @@ import kotlin.math.sign
  */
 class FluxDisplayPool(
     private val level: ServerLevel,
-    private val viewerUuid: UUID,
+    viewerUuid: UUID,
     private var anchor: Vec3,
 ) {
     companion object {
@@ -56,6 +55,7 @@ class FluxDisplayPool(
             this.kind == state.kind && this.displays.size == count && this.displays.none(Display::isRemoved)
     }
 
+    private val viewers = setOf(viewerUuid)
     private val active = HashMap<String, NodeRuntime>()
     private val freeText = ArrayDeque<Display.TextDisplay>()
     private val freeItem = ArrayDeque<Display.ItemDisplay>()
@@ -126,8 +126,7 @@ class FluxDisplayPool(
             applyFull(runtime, state)
         }
         for (display in fresh) {
-            FluxVisibility.register(level.dimension(), display.id, viewerUuid)
-            level.addFreshEntity(display)
+            if (!level.addFreshEntity(display)) discard(display)
         }
     }
 
@@ -140,7 +139,6 @@ class FluxDisplayPool(
         val reused = takeUsable(free)
         if (reused != null) {
             position(reused)
-            FluxVisibility.register(level.dimension(), reused.id, viewerUuid)
             displays.add(reused)
         } else {
             val display = create()
@@ -150,7 +148,7 @@ class FluxDisplayPool(
     }
 
     private fun createText(): Display.TextDisplay {
-        val display = Display.TextDisplay(EntityTypes.TEXT_DISPLAY, level).apply {
+        val display = FluxTextDisplay(level, viewers).apply {
             brightnessOverride = HUD_BRIGHTNESS
             viewRange = VIEW_RANGE
             posRotInterpolationDuration = 0
@@ -160,7 +158,7 @@ class FluxDisplayPool(
     }
 
     private fun createItem(): Display.ItemDisplay {
-        val display = Display.ItemDisplay(EntityTypes.ITEM_DISPLAY, level).apply {
+        val display = FluxItemDisplay(level, viewers).apply {
             brightnessOverride = ITEM_PLANE_BRIGHTNESS
             itemTransform = ItemDisplayContext.FIXED
             viewRange = VIEW_RANGE
@@ -174,14 +172,9 @@ class FluxDisplayPool(
         while (free.isNotEmpty()) {
             val display = free.removeLast()
             if (!display.isRemoved) return display
-            forget(display)
+            transformCache.remove(display)
         }
         return null
-    }
-
-    private fun forget(display: Display) {
-        FluxVisibility.unregister(level.dimension(), display.id)
-        transformCache.remove(display)
     }
 
     private fun position(display: Display) {
@@ -201,7 +194,7 @@ class FluxDisplayPool(
 
     private fun <T : Display> recycle(display: T, free: ArrayDeque<T>, extra: T.() -> Unit = {}) {
         if (display.isRemoved) {
-            forget(display)
+            transformCache.remove(display)
             return
         }
         if (free.size < MAX_POOL_SIZE) {
@@ -215,7 +208,7 @@ class FluxDisplayPool(
     }
 
     private fun discard(display: Display) {
-        forget(display)
+        transformCache.remove(display)
         if (!display.isRemoved) display.discard()
     }
 
