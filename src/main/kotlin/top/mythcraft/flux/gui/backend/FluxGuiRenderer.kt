@@ -1,6 +1,5 @@
 package top.mythcraft.flux.gui.backend
 
-import net.minecraft.util.Prediction
 import net.minecraft.world.SimpleContainer
 import net.minecraft.world.entity.player.Inventory
 import net.minecraft.world.entity.player.Player
@@ -38,7 +37,7 @@ class FluxGuiRenderer(
             val leftover = container.getItem(slot)
             if (!leftover.isEmpty) {
                 container.setItem(slot, ItemStack.EMPTY)
-                gui.player.inventory.placeItemBackInInventory(leftover, Prediction.SERVER_ONLY)
+                gui.player.inventory.placeItemBackInInventory(leftover)
             }
         }
 
@@ -59,7 +58,7 @@ class FluxGuiRenderer(
         lastWidgets.putAll(frame.widgets)
     }
 
-    private fun handleClick(slotId: Int, button: Int, type: ContainerInput) {
+    private fun handleClick(slotId: Int, button: Int, type: ClickType) {
         if (slotId in unlockedSlots || slotId in gui.excludedSlots) return
         if (slotId !in 0 until container.containerSize) return
         val now = System.currentTimeMillis()
@@ -74,7 +73,7 @@ class FluxGuiRenderer(
         containerId: Int,
         inventory: Inventory
     ) : ChestMenu(menuType(rows), containerId, inventory, this@FluxGuiRenderer.container, rows) {
-        override fun clicked(slotId: Int, button: Int, containerInput: ContainerInput, player: Player) {
+        override fun clicked(slotId: Int, button: Int, containerInput: ClickType, player: Player) {
             if (slotId in unlockedSlots) {
                 super.clicked(slotId, button, containerInput, player)
                 return

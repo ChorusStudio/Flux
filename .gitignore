@@ -9,3 +9,4 @@ run/
 *.hprof
 hs_err_*.log
 .DS_Store
+/joint-test/

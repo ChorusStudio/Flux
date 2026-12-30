@@ -37,7 +37,7 @@ class FollowAndLookTask(
                 maxSpeed = maxSpeed,
                 factor = speedMultiplier
             )
-            bat.syncVelocity = true
+            bat.hurtMarked = true
         } else {
             bat.deltaMovement = Vec3.ZERO
         }

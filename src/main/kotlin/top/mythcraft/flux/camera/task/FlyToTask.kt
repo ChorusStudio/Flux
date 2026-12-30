@@ -57,7 +57,7 @@ class FlyToTask(
             target = currentPos,
             maxSpeed = maxSpeed
         )
-        camera.entity.syncVelocity = true
+        camera.entity.hurtMarked = true
 
         if (lookAtTarget != null) {
             val lookAt = lookAtTarget.invoke()

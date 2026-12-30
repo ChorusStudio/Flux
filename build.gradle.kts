@@ -24,9 +24,9 @@ loom {
     runs {
         register("gameTest") {
             server()
-            sourceSet.set("test")
-            jvmArguments.addAll("-Dfabric-api.gametest", "-Dfabric-api.gametest.report-file=reports/results.xml")
-            runDirectory.set(layout.buildDirectory.dir("gametest"))
+            source(sourceSets.test.get())
+            vmArgs("-Dfabric-api.gametest", "-Dfabric-api.gametest.report-file=reports/results.xml")
+            runDir("build/gametest-1.21.11")
         }
     }
 }
@@ -45,9 +45,10 @@ dependencies {
 
     minecraft(libs.minecraft)
 
-    implementation(libs.fabric.loader)
-    implementation(libs.fabric.api)
-    implementation(libs.fabric.language.kotlin)
+    mappings(loom.officialMojangMappings())
+    modImplementation(libs.fabric.loader)
+    modImplementation(libs.fabric.api)
+    modImplementation(libs.fabric.language.kotlin)
 }
 
 detekt {
@@ -74,11 +75,11 @@ tasks {
     }
     compileJava {
         options.encoding = "UTF-8"
-        options.release.set(25)
+        options.release.set(21)
     }
     withType<KotlinJvmCompile>().configureEach {
         compilerOptions {
-            jvmTarget.set(JvmTarget.JVM_25)
+            jvmTarget.set(JvmTarget.JVM_21)
         }
     }
     jar {
@@ -91,8 +92,8 @@ tasks {
 
 java {
     withSourcesJar()
-    sourceCompatibility = JavaVersion.VERSION_25
-    targetCompatibility = JavaVersion.VERSION_25
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
 }
 
 publishing {
