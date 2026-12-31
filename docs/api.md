@@ -64,6 +64,18 @@ class HealthBar(
 
 `FluxColor(a, r, g, b)` 各通道为 0 至 255。图元默认 `billboard = FIXED`、`interpolationTicks = 0`。
 
+所有图元都支持亮度覆盖。文字、矩形、三角形默认全亮，`itemPlane` 默认 `Brightness(7, 7)`，`itemDisplay` 默认跟随环境光。
+
+```kotlin
+rect("panel", 2f, 1f, color) { fullBright = false }
+text("label", "Hello") { brightnessOverride = Brightness(10, 5) }
+itemDisplay("icon", stack) { fullBright = true }
+```
+
+`net.minecraft.util.Brightness(block, sky)` 的方块光和天空光均须在 0 至 15 之间。`fullBright` 仅在覆盖值为 (15, 15) 时返回 true。设置 true 强制全亮，设置 false 等同于 `brightnessOverride = null`，会清除自定义值。两种写法以最后一次赋值为准。
+
+客户端在展示实体所在位置采样环境光。Scene 可能复用旧锚点，仅通过变换移动图形，因此取光位置可能与画面位置不同。仅修改亮度不会改变 Drawing 的 `structureVersion`。
+
 独立绘制和场景 DSL 自动使用所属世界的注册表。单独构建含注册表引用的图形时使用 `Flux.picture(level.registryAccess()) { ... }`。富文本和物品栈中覆盖默认值的原版持久组件由对应 codec 复制，物品模型标识符可共享。第三方组件、非持久组件和物品原型值须保持不可变。编码不受支持时绘制会失败。
 
 ## 场景

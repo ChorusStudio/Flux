@@ -10,6 +10,7 @@ accessible method net/minecraft/world/entity/Display setTransformationInterpolat
 accessible method net/minecraft/world/entity/Display setTransformationInterpolationDelay (I)V
 accessible method net/minecraft/world/entity/Display setPosRotInterpolationDuration (I)V
 accessible method net/minecraft/world/entity/Display setBillboardConstraints (Lnet/minecraft/world/entity/Display$BillboardConstraints;)V
+accessible method net/minecraft/world/entity/Display getBrightnessOverride ()Lnet/minecraft/util/Brightness;
 accessible method net/minecraft/world/entity/Display setBrightnessOverride (Lnet/minecraft/util/Brightness;)V
 accessible method net/minecraft/world/entity/Display setViewRange (F)V
 accessible method net/minecraft/world/entity/Display$TextDisplay setText (Lnet/minecraft/network/chat/Component;)V

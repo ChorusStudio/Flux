@@ -5,8 +5,11 @@ import net.minecraft.gametest.framework.GameTestHelper
 import net.minecraft.network.chat.Component
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket
 import net.minecraft.server.level.ServerPlayer
+import net.minecraft.util.Brightness
 import net.minecraft.world.entity.Display
+import net.minecraft.world.item.Items
 import net.minecraft.world.phys.Vec3
+import org.joml.Vector3d
 import top.mythcraft.flux.drawing.FluxColor
 import top.mythcraft.flux.drawing.FluxDrawing
 import top.mythcraft.flux.scene.backend.FluxSceneRegistry
@@ -29,6 +32,76 @@ class SceneGameTest {
         var found = false
         level().chunkSource.chunkMap.forEachEntityTrackedBy(this) { if (it === display) found = true }
         return found
+    }
+
+    @GameTest
+    fun drawingBrightness(helper: GameTestHelper) {
+        val white = FluxColor(255, 255, 255, 255)
+        val custom = Brightness(10, 5)
+        FluxDrawing(helper.level).use { drawing ->
+            drawing.draw {
+                rect("panel", 1f, 1f, white)
+                topLeftRect("corner", 0.0, 0.0, 1f, 1f, white)
+                text("label", "Hello")
+                textDisplay("rich", Component.literal("Hello"))
+                triangle("tip", Vector3d(), Vector3d(1.0, 0.0, 0.0), Vector3d(0.0, 1.0, 0.0), white)
+                itemPlane("plane", 1f, 1f, white)
+                itemDisplay("icon", Items.DIAMOND.defaultInstance)
+            }
+            for ((key, entity) in drawing.displays) {
+                val expected = when (key) {
+                    "plane" -> Brightness(7, 7)
+                    "icon" -> null
+                    else -> Brightness.FULL_BRIGHT
+                }
+                check(entity.brightnessOverride == expected) { key }
+            }
+            drawing.draw {
+                rect("panel", 1f, 1f, white) { brightnessOverride = custom }
+                itemDisplay("plane", Items.DIAMOND.defaultInstance)
+                triangle("tip", Vector3d(), Vector3d(1.0, 0.0, 0.0), Vector3d(0.0, 1.0, 0.0), white) {
+                    brightnessOverride = custom
+                }
+            }
+            check(drawing.displays.getValue("plane").brightnessOverride == null)
+            val nested = drawing.snapshot()
+            drawing.draw { draw("copy", nested) }
+            for (i in 0..2) check(drawing.displays.getValue("copy/tip#$i").brightnessOverride == custom)
+            check(drawing.displays.getValue("copy/panel").brightnessOverride == custom)
+        }
+        helper.succeed()
+    }
+
+    @GameTest
+    fun brightnessChanges(helper: GameTestHelper) {
+        val white = FluxColor(255, 255, 255, 255)
+        FluxDrawing(helper.level).use { drawing ->
+            fun update(value: Brightness?) = drawing.draw {
+                rect("panel", 1f, 1f, white) { brightnessOverride = value }
+                itemDisplay("gem", Items.EMERALD.defaultInstance) { brightnessOverride = value }
+            }
+            update(Brightness.FULL_BRIGHT)
+            val initial = drawing.displays
+            val version = drawing.structureVersion
+            for (value in listOf(Brightness(0, 15), Brightness(10, 5), null, Brightness.FULL_BRIGHT)) {
+                update(value)
+                check(drawing.structureVersion == version)
+                check(initial.all { (key, entity) ->
+                    drawing.displays[key] === entity && entity.brightnessOverride == value
+                })
+            }
+            val picture = drawing.snapshot()
+            for (invalid in listOf(Brightness(-1, 0), Brightness(0, 16))) {
+                val error = runCatching { update(invalid) }.exceptionOrNull()
+                check(error is IllegalArgumentException && "panel" in error.message.orEmpty())
+                check(drawing.snapshot() === picture && drawing.structureVersion == version)
+            }
+            drawing.draw { rect("panel", 1f, 1f, white) { brightnessOverride = Brightness(7, 7); fullBright = false } }
+            check(initial.getValue("panel").brightnessOverride == null)
+            drawing.draw { text("panel", "label") }
+            check(initial.getValue("panel").brightnessOverride == Brightness.FULL_BRIGHT)
+        }
+        helper.succeed()
     }
 
     @GameTest
@@ -96,7 +169,9 @@ class SceneGameTest {
         fun shared(players: List<ServerPlayer>, label: String?) {
             scene.place("team", players, center, orientation) {
                 draws++
-                if (label != null) text("label", label)
+                if (label != null) text("label", label) {
+                    if (label == "two") fullBright = false
+                }
             }
         }
         fun displays() = helper.level.getEntitiesOfClass(Display.TextDisplay::class.java, a.boundingBox.inflate(1.0))
@@ -112,6 +187,7 @@ class SceneGameTest {
         }
         helper.runAfterDelay(5) {
             check(displays().single() === original && original.text.string == "two")
+            check(original.brightnessOverride == null)
             check(!a.tracks(original) && b.tracks(original) && c.tracks(original))
             shared(listOf(b, c), null)
         }
@@ -127,6 +203,7 @@ class SceneGameTest {
         helper.runAfterDelay(8) {
             check(displays().single() === original && original.text.string == "reused")
             check(a.tracks(original) && b.tracks(original) && !c.tracks(original))
+            check(original.brightnessOverride == Brightness.FULL_BRIGHT)
             check(draws == 5)
             shared(emptyList(), "unused")
         }
@@ -155,7 +232,10 @@ class SceneGameTest {
             b.receiveChunks()
             scene.place("team", listOf(a), center, orientation) { text("id", "old") }
             flush()
-            scene.place("team", listOf(a, b), center, orientation) { text("id", "new") }
+            val light = Brightness(8, 3)
+            scene.place("team", listOf(a, b), center, orientation) {
+                text("id", "new") { brightnessOverride = light }
+            }
             scene.place("other", listOf(b), center, orientation) { text("id", "other") }
             scene.place("main", a, center, orientation) { text("id", "personal") }
             flush()
@@ -167,11 +247,14 @@ class SceneGameTest {
             // 在原版下一次 tick 前检查新观众的配对数据，避免旧缓存被后续同步掩盖。
             val tracker = checkNotNull(helper.level.chunkSource.chunkMap.entityMap.get(team.id))
             val labels = mutableListOf<String>()
+            var hasLight = false
             tracker.serverEntity.sendPairingData(b) { packet ->
                 if (packet is ClientboundSetEntityDataPacket) {
+                    if (packet.packedItems.any { it.value == light.pack() }) hasLight = true
                     for (entry in packet.packedItems) (entry.value as? Component)?.let { labels.add(it.string) }
                 }
             }
+            check(hasLight)
             check("new" in labels && "old" !in labels)
             flush()
             check(displays.all { it.isRemoved })

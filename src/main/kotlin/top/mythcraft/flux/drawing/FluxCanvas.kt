@@ -90,10 +90,18 @@ class FluxCanvas internal constructor(private val lookup: HolderLookup.Provider?
 
     private fun local(style: PositionedStyle) = next().translate(style.x, style.y, style.z)
 
+    private fun DisplayStyle.spec(matrix: Matrix4d, material: Material, triangle: Boolean = false) =
+        DisplaySpec(matrix, material, billboard, interpolationTicks, brightnessOverride, triangle)
+
     private fun put(key: String, spec: DisplaySpec) {
         check(active) { "Canvas scope expired" }
         require(spec.matrix.isFinite) { "Non-finite geometry at $key" }
         require(spec.ticks >= 0) { "Invalid interpolationTicks=${spec.ticks} at $key, expected >= 0" }
+        spec.brightnessOverride?.let {
+            require(it.block() in 0..15 && it.sky() in 0..15) {
+                "Invalid brightness=$it at $key, expected 0..15"
+            }
+        }
         parts[key] = spec
     }
 
@@ -125,20 +133,14 @@ class FluxCanvas internal constructor(private val lookup: HolderLookup.Provider?
         if (style.shadow) flags = flags or TextDisplay.FLAG_SHADOW
         if (style.seeThrough) flags = flags or TextDisplay.FLAG_SEE_THROUGH
         val material = Material.Text(value, style.background.toArgb(), flags, style.opacity.toByte(), rich)
-        put(
-            key,
-            DisplaySpec(local(style).scale(style.scale.toDouble()), material, style.billboard, style.interpolationTicks)
-        )
+        put(key, style.spec(local(style).scale(style.scale.toDouble()), material))
     }
 
     fun itemDisplay(id: String, item: ItemStack, init: ItemStyle.() -> Unit = {}) {
         val key = claim(id)
         val style = ItemStyle().apply(init)
         val material = Material.Item(item.detached(lookup), style.displayContext)
-        put(
-            key,
-            DisplaySpec(local(style).scale(style.scale.toDouble()), material, style.billboard, style.interpolationTicks)
-        )
+        put(key, style.spec(local(style).scale(style.scale.toDouble()), material))
     }
 
     private fun PositionedStyle.plane(key: String, width: Float, height: Float): Matrix4d {
@@ -153,22 +155,14 @@ class FluxCanvas internal constructor(private val lookup: HolderLookup.Provider?
         require(style.opacity in 0..255) { "Invalid opacity=${style.opacity} at $key, expected 0..255" }
         val local = style.plane(key, width, height).translate(0.5, 0.5, 0.0)
         val stack = FluxPlaneMaterial.getBakedUIItemStack(color, style.opacity)
-        put(
-            key,
-            DisplaySpec(
-                local,
-                Material.Item(stack, ItemDisplayContext.FIXED, true),
-                style.billboard,
-                style.interpolationTicks
-            )
-        )
+        put(key, style.spec(local, Material.Item(stack, ItemDisplayContext.FIXED, true)))
     }
 
     fun rect(id: String, width: Float, height: Float, color: FluxColor, init: RectStyle.() -> Unit = {}) {
         val key = claim(id)
         val style = RectStyle().apply(init)
         val local = style.plane(key, width, height).mul(FluxPlaneMaterial.UNIT_SQUARE)
-        put(key, DisplaySpec(local, fill(color, style.seeThrough), style.billboard, style.interpolationTicks))
+        put(key, style.spec(local, fill(color, style.seeThrough)))
     }
 
     fun topLeftRect(
@@ -212,7 +206,7 @@ class FluxCanvas internal constructor(private val lookup: HolderLookup.Provider?
         val material = fill(color, style.seeThrough)
         for ((i, unit) in FluxPlaneMaterial.UNIT_TRIANGLES.withIndex()) {
             val local = Matrix4d(base).translate(0.0, 0.0, (i - 1) * 0.001).mul(unit)
-            put("$key#$i", DisplaySpec(local, material, style.billboard, style.interpolationTicks, true))
+            put("$key#$i", style.spec(local, material, triangle = true))
         }
     }
 }
