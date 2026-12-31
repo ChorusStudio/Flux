@@ -25,41 +25,37 @@ internal class Placement(val level: ServerLevel) {
     private val texts = ArrayDeque<Idle>()
     private val items = ArrayDeque<Idle>()
     private var anchor: Vec3? = null
+    private var following = false
     private var closed = false
     private val trackers get() = level.chunkSource.chunkMap.entityMap
 
     fun show(viewers: Audience, position: Vec3, orientation: FluxOrientation, picture: FluxPicture) {
         prune(texts)
         prune(items)
-        val leaving = allowed.values.filter { viewers[it.id]?.matches(it.player) != true }
-        for (viewer in leaving) allowed.remove(viewer.id)
-        if (leaving.isNotEmpty()) {
-            for (entity in owned) {
-                val tracker = trackers.get(entity.id) ?: continue
-                for (viewer in leaving) tracker.updatePlayer(viewer.player)
-            }
-        }
+        removeDeparted(viewers)
         val joining = viewers.values.filter { it.id !in allowed }
-        val previous = anchor
         val next = chooseAnchor(viewers, position, picture)
         if (!level.isLoaded(BlockPos.containing(next))) {
             reset()
             return
         }
         val moved = anchor != next
-        anchor = next
-        if (moved) for (entity in owned) if (!entity.isRemoved) entity.setPos(next)
-        val root = orientation.compose(Matrix4d().translation(
-            position.x - next.x, position.y - next.y, position.z - next.z,
-        ))
-        val jump = moved && (!following || !picture.followsPosition || previous == null ||
-            previous.distanceToSqr(next) > 1024.0)
+        val jump = moved && requiresSnap(next, picture)
+        if (moved) moveAnchor(next)
+        val root = orientation.compose(
+            Matrix4d().translation(
+                position.x - next.x,
+                position.y - next.y,
+                position.z - next.z,
+            )
+        )
         val changed = drawing.apply(picture, root, jump, retireDisplay, acquireDisplay)
         following = picture.followsPosition
         if (closed) return
 
         // 原版因距离或区块变化发起的重新配对也会读取同一份缓存。
-        if (moved || changed || joining.isNotEmpty()) publishChanges(moved || joining.isNotEmpty())
+        val checkPosition = moved || joining.isNotEmpty()
+        if (changed || checkPosition) publishChanges(checkPosition)
         viewers.values.removeIf { !it.current() }
         if (closed || viewers.isEmpty()) {
             reset()
@@ -67,17 +63,43 @@ internal class Placement(val level: ServerLevel) {
         }
         allowed.keys.retainAll(viewers.keys)
         allowed.putAll(viewers)
-        if (joining.isNotEmpty()) for (entity in owned) {
+        if (joining.isNotEmpty()) pairJoining(joining)
+        spawnFresh()
+    }
+
+    private fun removeDeparted(viewers: Audience) {
+        val leaving = allowed.values.filter { viewers[it.id]?.matches(it.player) != true }
+        if (leaving.isEmpty()) return
+        for (viewer in leaving) allowed.remove(viewer.id)
+        for (entity in owned) {
+            val tracker = trackers.get(entity.id) ?: continue
+            for (viewer in leaving) tracker.updatePlayer(viewer.player)
+        }
+    }
+
+    private fun requiresSnap(next: Vec3, picture: FluxPicture): Boolean {
+        val previous = anchor ?: return true
+        return !following || !picture.followsPosition || previous.distanceToSqr(next) > 1024.0
+    }
+
+    private fun moveAnchor(next: Vec3) {
+        anchor = next
+        for (entity in owned) if (!entity.isRemoved) entity.setPos(next)
+    }
+
+    private fun pairJoining(joining: List<Viewer>) {
+        for (entity in owned) {
             val tracker = trackers.get(entity.id) ?: continue
             for (viewer in joining) if (allowed[viewer.id] === viewer) tracker.updatePlayer(viewer.player)
         }
+    }
+
+    private fun spawnFresh() {
         for (entity in fresh) {
             check(!closed && allowed.isNotEmpty() && level.addFreshEntity(entity)) { "Could not spawn ${entity.id}" }
         }
         fresh.clear()
     }
-
-    private var following = false
 
     private fun publishChanges(checkPosition: Boolean) {
         for (entity in owned) {
@@ -103,7 +125,10 @@ internal class Placement(val level: ServerLevel) {
         for (viewer in viewers.values) {
             val player = viewer.player
             if (!chunks.isChunkTracked(player, block.x shr 4, block.z shr 4) &&
-                chunks.isChunkTracked(player, target.x shr 4, target.z shr 4)) return pos
+                chunks.isChunkTracked(player, target.x shr 4, target.z shr 4)
+            ) {
+                return pos
+            }
         }
         return old
     }

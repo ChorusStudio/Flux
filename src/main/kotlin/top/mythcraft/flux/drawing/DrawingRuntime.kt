@@ -36,61 +36,62 @@ internal class DrawingRuntime {
         retire: (Display) -> Unit = {},
         create: (DisplayKind) -> Display,
     ): Boolean {
-        if (!snap && input === picture && root == lastRoot && slots.values.all { it.usable }) return false
-        // 先完成所有匹配和几何准备，避免回调或参数错误造成半帧写入。
         val sameRoot = root == lastRoot
-        var replacement: LinkedHashMap<String, Slot>? = null
+        if (!snap && input === picture && sameRoot && slots.values.all { it.usable }) return false
+        // 先完成所有匹配和几何准备，避免回调或参数错误造成半帧写入。
+        var replacement = if (slots.size != input.size) linkedMapOf<String, Slot>() else null
         var writes: ArrayList<Write>? = null
         val oldOrder = slots.values.iterator()
-        if (slots.size != input.size) replacement = linkedMapOf()
-        for ((key, spec) in input.parts) {
-            val kind = spec.material.kind
-            val old = slots[key]
-            val slot = if (old != null && old.usable && old.spec?.material?.kind == kind) {
-                old
-            } else Slot(create(kind))
+        for ([key, spec] in input.parts) {
+            val slot = match(key, spec.material.kind, create)
             // 稳定结构不重建有序表。首次差异出现时才复制已匹配的前缀。
             if (replacement == null && oldOrder.next() !== slot) {
-                replacement = linkedMapOf()
-                for (matched in input.parts.keys) {
-                    if (matched == key) break
-                    replacement[matched] = slots.getValue(matched)
-                }
+                replacement = copyPrefix(input, key)
             }
             replacement?.put(key, slot)
-            val unchanged = spec == slot.spec
-            if (sameRoot && !snap && unchanged) continue
-            val matrix = if (sameRoot && spec.matrix == slot.spec?.matrix) {
-                checkNotNull(slot.matrix)
-            } else Matrix4d(root).mul(spec.matrix)
-            val moved = matrix != slot.matrix
-            if (moved || snap || !unchanged) {
-                val target = if (moved) {
-                    val floats = Matrix4f(matrix)
-                    require(floats.isFinite) { "Transform overflow: $key" }
-                    transformation(floats, if (spec.triangle && !snap) slot.transform else null)
-                } else checkNotNull(slot.transform)
-                if (writes == null) writes = ArrayList()
-                writes.add(Write(slot, spec, matrix, target, snap))
-            }
+            val write = slot.prepare(key, spec, root, sameRoot, snap) ?: continue
+            if (writes == null) writes = ArrayList()
+            writes.add(write)
         }
-        if (replacement != null) {
-            for ((key, old) in slots) if (replacement[key] !== old) retire(old.entity)
+        if (replacement != null) retireReplaced(replacement, retire)
+        commit(writes, replacement)
+        picture = input
+        if (!sameRoot) lastRoot = Matrix4d(root)
+        return replacement != null || writes != null
+    }
+
+    private fun match(key: String, kind: DisplayKind, create: (DisplayKind) -> Display): Slot {
+        val old = slots[key]
+        if (old != null && old.usable && old.spec?.material?.kind == kind) return old
+        return Slot(create(kind))
+    }
+
+    private fun copyPrefix(input: FluxPicture, untilKey: String): LinkedHashMap<String, Slot> {
+        val prefix = linkedMapOf<String, Slot>()
+        for (key in input.parts.keys) {
+            if (key == untilKey) break
+            prefix[key] = slots.getValue(key)
         }
+        return prefix
+    }
+
+    private fun retireReplaced(replacement: Map<String, Slot>, retire: (Display) -> Unit) {
+        for ([key, old] in slots) if (replacement[key] !== old) retire(old.entity)
+    }
+
+    private fun commit(writes: List<Write>?, replacement: LinkedHashMap<String, Slot>?) {
         // 失败后旧表仍然公开。已成功的写入保留实际状态，受损对象下次替换。
-        val previousRoot = lastRoot
         if (writes != null) {
+            val previousRoot = lastRoot
             lastRoot = null
             for (write in writes) write.commit()
+            lastRoot = previousRoot
         }
         if (replacement != null) {
             slots = replacement
             published = null
             version++
         }
-        picture = input
-        lastRoot = if (sameRoot) previousRoot else Matrix4d(root)
-        return replacement != null || writes != null
     }
 
     private class Slot(val entity: Display) {
@@ -99,11 +100,34 @@ internal class DrawingRuntime {
         var spec: DisplaySpec? = null
         var matrix: Matrix4d? = null
         var transform: Transformation? = null
+
+        fun prepare(key: String, next: DisplaySpec, root: Matrix4d, sameRoot: Boolean, snap: Boolean): Write? {
+            val unchanged = next == spec
+            if (sameRoot && !snap && unchanged) return null
+            val nextMatrix = if (sameRoot && next.matrix == spec?.matrix) {
+                checkNotNull(matrix)
+            } else {
+                Matrix4d(root).mul(next.matrix)
+            }
+            val moved = nextMatrix != matrix
+            if (!moved && !snap && unchanged) return null
+            val target = if (moved) {
+                val floats = Matrix4f(nextMatrix)
+                require(floats.isFinite) { "Transform overflow: $key" }
+                transformation(floats, if (next.triangle && !snap) transform else null)
+            } else {
+                checkNotNull(transform)
+            }
+            return Write(this, next, nextMatrix, target, snap)
+        }
     }
 
     private class Write(
-        val slot: Slot, val spec: DisplaySpec, val matrix: Matrix4d,
-        val target: Transformation, val snap: Boolean,
+        val slot: Slot,
+        val spec: DisplaySpec,
+        val matrix: Matrix4d,
+        val target: Transformation,
+        val snap: Boolean,
     ) {
         fun commit() {
             slot.damaged = true
@@ -111,8 +135,14 @@ internal class DrawingRuntime {
             val previous = slot.spec
             if (previous?.billboard != spec.billboard) entity.billboardConstraints = spec.billboard
             when (val material = spec.material) {
-                is Material.Text -> (entity as Display.TextDisplay).write(material, previous?.material as? Material.Text)
-                is Material.Item -> (entity as Display.ItemDisplay).write(material, previous?.material as? Material.Item)
+                is Material.Text -> (entity as Display.TextDisplay).write(
+                    material,
+                    previous?.material as? Material.Text
+                )
+                is Material.Item -> (entity as Display.ItemDisplay).write(
+                    material,
+                    previous?.material as? Material.Item
+                )
             }
             val old = slot.transform
             if (old != target || snap) {
@@ -156,7 +186,9 @@ private fun Display.ItemDisplay.write(next: Material.Item, old: Material.Item?) 
 private fun transformation(matrix: Matrix4f, history: Transformation?): Transformation {
     val result = Transformation(matrix)
     if (history == null) return result
-    val delta = Quaternionf(history.rightRotation()).difference(Quaternionf(result.rightRotation())).getEulerAnglesXYZ(Vector3f())
+    val delta = Quaternionf(history.rightRotation()).difference(Quaternionf(result.rightRotation())).getEulerAnglesXYZ(
+        Vector3f()
+    )
     if (abs(delta.z) < PI / 4) return result
     val angle = (PI / 2).toFloat() * sign(delta.z)
     val left = Quaternionf(result.leftRotation()).rotateZ(-angle)

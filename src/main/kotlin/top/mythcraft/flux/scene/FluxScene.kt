@@ -36,20 +36,45 @@ class FluxScene(val sceneId: String) : AutoCloseable {
     var isClosed = false
         private set
 
-    fun place(id: String, viewers: Collection<ServerPlayer>, position: Vec3,
-              orientation: FluxOrientation = FluxOrientation.WORLD, content: FluxCanvas.() -> Unit) =
+    fun place(
+        id: String,
+        viewers: Collection<ServerPlayer>,
+        position: Vec3,
+        orientation: FluxOrientation = FluxOrientation.WORLD,
+        content: FluxCanvas.() -> Unit
+    ) =
         declare(Key(id), viewers, position, orientation) { Flux.picture(it.registryAccess(), content) }
 
-    fun place(id: String, viewers: Collection<ServerPlayer>, position: Vec3,
-              picture: FluxPicture, orientation: FluxOrientation = FluxOrientation.WORLD) =
+    fun place(
+        id: String,
+        viewers: Collection<ServerPlayer>,
+        position: Vec3,
+        picture: FluxPicture,
+        orientation: FluxOrientation = FluxOrientation.WORLD
+    ) =
         declare(Key(id), viewers, position, orientation) { picture }
 
-    fun place(id: String, viewer: ServerPlayer, position: Vec3,
-              orientation: FluxOrientation = FluxOrientation.WORLD, content: FluxCanvas.() -> Unit) =
-        declare(Key(id, viewer.uuid), listOf(viewer), position, orientation) { Flux.picture(it.registryAccess(), content) }
+    fun place(
+        id: String,
+        viewer: ServerPlayer,
+        position: Vec3,
+        orientation: FluxOrientation = FluxOrientation.WORLD,
+        content: FluxCanvas.() -> Unit
+    ) =
+        declare(Key(id, viewer.uuid), listOf(viewer), position, orientation) {
+            Flux.picture(
+                it.registryAccess(),
+                content
+            )
+        }
 
-    fun place(id: String, viewer: ServerPlayer, position: Vec3,
-              picture: FluxPicture, orientation: FluxOrientation = FluxOrientation.WORLD) =
+    fun place(
+        id: String,
+        viewer: ServerPlayer,
+        position: Vec3,
+        picture: FluxPicture,
+        orientation: FluxOrientation = FluxOrientation.WORLD
+    ) =
         declare(Key(id, viewer.uuid), listOf(viewer), position, orientation) { picture }
 
     private fun checkOpen() {
@@ -57,8 +82,11 @@ class FluxScene(val sceneId: String) : AutoCloseable {
     }
 
     private fun declare(
-        key: Key, players: Collection<ServerPlayer>, position: Vec3,
-        orientation: FluxOrientation, content: (ServerLevel) -> FluxPicture,
+        key: Key,
+        players: Collection<ServerPlayer>,
+        position: Vec3,
+        orientation: FluxOrientation,
+        content: (ServerLevel) -> FluxPicture,
     ) {
         checkOpen()
         require(key.id.isNotBlank() && position.x.isFinite() && position.y.isFinite() && position.z.isFinite()) {

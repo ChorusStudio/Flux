@@ -28,9 +28,13 @@ internal interface RestrictedDisplay {
 internal class FluxTextDisplay(level: ServerLevel, private var viewers: Audience?) :
     Display.TextDisplay(EntityTypes.TEXT_DISPLAY, level), RestrictedDisplay {
     override fun broadcastToPlayer(player: ServerPlayer): Boolean =
-        player.level() === level() && viewers?.get(player.uuid)?.matches(player) == true && super.broadcastToPlayer(player)
+        player.level() === level() && viewers?.get(player.uuid)?.matches(player) == true && super.broadcastToPlayer(
+            player
+        )
 
-    override fun revoke() { viewers = null }
+    override fun revoke() {
+        viewers = null
+    }
 
     override fun shouldBeSaved(): Boolean = false
 }
@@ -38,9 +42,13 @@ internal class FluxTextDisplay(level: ServerLevel, private var viewers: Audience
 internal class FluxItemDisplay(level: ServerLevel, private var viewers: Audience?) :
     Display.ItemDisplay(EntityTypes.ITEM_DISPLAY, level), RestrictedDisplay {
     override fun broadcastToPlayer(player: ServerPlayer): Boolean =
-        player.level() === level() && viewers?.get(player.uuid)?.matches(player) == true && super.broadcastToPlayer(player)
+        player.level() === level() && viewers?.get(player.uuid)?.matches(player) == true && super.broadcastToPlayer(
+            player
+        )
 
-    override fun revoke() { viewers = null }
+    override fun revoke() {
+        viewers = null
+    }
 
     override fun shouldBeSaved(): Boolean = false
 }
