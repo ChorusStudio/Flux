@@ -1,7 +1,6 @@
 package top.mythcraft.flux.drawing
 
 import com.mojang.math.Transformation
-import net.minecraft.util.Brightness
 import net.minecraft.world.entity.Display
 import net.minecraft.world.item.ItemStack
 import org.joml.Matrix4d
@@ -134,6 +133,9 @@ internal class DrawingRuntime {
             val entity = slot.entity
             val previous = slot.spec
             if (previous?.billboard != spec.billboard) entity.billboardConstraints = spec.billboard
+            if (previous == null || previous.brightnessOverride != spec.brightnessOverride) {
+                entity.brightnessOverride = spec.brightnessOverride
+            }
             when (val material = spec.material) {
                 is Material.Text -> (entity as Display.TextDisplay).write(
                     material,
@@ -163,11 +165,7 @@ internal class DrawingRuntime {
     }
 }
 
-private val FULL = Brightness(15, 15)
-private val PLANE = Brightness(7, 7)
-
 private fun Display.TextDisplay.write(next: Material.Text, old: Material.Text?) {
-    if (old == null) brightnessOverride = FULL
     if (old?.value != next.value) text = if (next.rich) next.value.detached(registryAccess()) else next.value.copy()
     if (old?.flags != next.flags) flags = next.flags
     if (old?.opacity != next.opacity) textOpacity = next.opacity
@@ -175,7 +173,6 @@ private fun Display.TextDisplay.write(next: Material.Text, old: Material.Text?) 
 }
 
 private fun Display.ItemDisplay.write(next: Material.Item, old: Material.Item?) {
-    if (old?.plane != next.plane) brightnessOverride = if (next.plane) PLANE else null
     if (old?.context != next.context) itemTransform = next.context
     if (old == null || !ItemStack.matches(old.stack, next.stack)) {
         itemStack = if (next.plane) next.stack.copy() else next.stack.detached(registryAccess())

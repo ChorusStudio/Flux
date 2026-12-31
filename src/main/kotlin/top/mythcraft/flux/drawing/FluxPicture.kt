@@ -8,6 +8,7 @@ import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.nbt.NbtOps
 import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.ComponentSerialization
+import net.minecraft.util.Brightness
 import net.minecraft.world.entity.Display
 import net.minecraft.world.item.ItemDisplayContext
 import net.minecraft.world.item.ItemStack
@@ -32,6 +33,7 @@ internal data class DisplaySpec(
     val material: Material,
     val billboard: Display.BillboardConstraints,
     val ticks: Int,
+    val brightnessOverride: Brightness?,
     val triangle: Boolean = false,
 )
 
