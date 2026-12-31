@@ -125,14 +125,20 @@ class FluxCanvas internal constructor(private val lookup: HolderLookup.Provider?
         if (style.shadow) flags = flags or TextDisplay.FLAG_SHADOW
         if (style.seeThrough) flags = flags or TextDisplay.FLAG_SEE_THROUGH
         val material = Material.Text(value, style.background.toArgb(), flags, style.opacity.toByte(), rich)
-        put(key, DisplaySpec(local(style).scale(style.scale.toDouble()), material, style.billboard, style.interpolationTicks))
+        put(
+            key,
+            DisplaySpec(local(style).scale(style.scale.toDouble()), material, style.billboard, style.interpolationTicks)
+        )
     }
 
     fun itemDisplay(id: String, item: ItemStack, init: ItemStyle.() -> Unit = {}) {
         val key = claim(id)
         val style = ItemStyle().apply(init)
         val material = Material.Item(item.detached(lookup), style.displayContext)
-        put(key, DisplaySpec(local(style).scale(style.scale.toDouble()), material, style.billboard, style.interpolationTicks))
+        put(
+            key,
+            DisplaySpec(local(style).scale(style.scale.toDouble()), material, style.billboard, style.interpolationTicks)
+        )
     }
 
     private fun PositionedStyle.plane(key: String, width: Float, height: Float): Matrix4d {
@@ -147,11 +153,16 @@ class FluxCanvas internal constructor(private val lookup: HolderLookup.Provider?
         require(style.opacity in 0..255) { "Invalid opacity=${style.opacity} at $key, expected 0..255" }
         val local = style.plane(key, width, height).translate(0.5, 0.5, 0.0)
         val stack = FluxPlaneMaterial.getBakedUIItemStack(color, style.opacity)
-        put(key, DisplaySpec(local, Material.Item(stack, ItemDisplayContext.FIXED, true), style.billboard, style.interpolationTicks))
+        put(
+            key,
+            DisplaySpec(
+                local,
+                Material.Item(stack, ItemDisplayContext.FIXED, true),
+                style.billboard,
+                style.interpolationTicks
+            )
+        )
     }
-
-    private fun fill(color: FluxColor, through: Boolean) =
-        Material.Text(Component.literal(" "), color.toArgb(), if (through) TextDisplay.FLAG_SEE_THROUGH else 0)
 
     fun rect(id: String, width: Float, height: Float, color: FluxColor, init: RectStyle.() -> Unit = {}) {
         val key = claim(id)
@@ -161,7 +172,12 @@ class FluxCanvas internal constructor(private val lookup: HolderLookup.Provider?
     }
 
     fun topLeftRect(
-        id: String, x: Double, y: Double, width: Float, height: Float, color: FluxColor,
+        id: String,
+        x: Double,
+        y: Double,
+        width: Float,
+        height: Float,
+        color: FluxColor,
         init: RectStyle.() -> Unit = {},
     ) = rect(id, width, height, color) {
         init()
@@ -170,7 +186,11 @@ class FluxCanvas internal constructor(private val lookup: HolderLookup.Provider?
     }
 
     fun triangle(
-        id: String, p1: Vector3dc, p2: Vector3dc, p3: Vector3dc, color: FluxColor,
+        id: String,
+        p1: Vector3dc,
+        p2: Vector3dc,
+        p3: Vector3dc,
+        color: FluxColor,
         init: TriangleStyle.() -> Unit = {},
     ) {
         val key = claim(id)
@@ -181,12 +201,14 @@ class FluxCanvas internal constructor(private val lookup: HolderLookup.Provider?
         require(normal.lengthSquared() > 0.0 && normal.lengthSquared().isFinite()) { "Degenerate triangle: $key" }
         normal.normalize()
         // 两条边直接构成仿射基，保留剪切，避免分解再重组。
-        val base = next().mul(Matrix4d(
-            x.x, x.y, x.z, 0.0,
-            y.x, y.y, y.z, 0.0,
-            normal.x, normal.y, normal.z, 0.0,
-            p1.x(), p1.y(), p1.z(), 1.0,
-        ))
+        val base = next().mul(
+            Matrix4d(
+                x.x, x.y, x.z, 0.0,
+                y.x, y.y, y.z, 0.0,
+                normal.x, normal.y, normal.z, 0.0,
+                p1.x(), p1.y(), p1.z(), 1.0,
+            )
+        )
         val material = fill(color, style.seeThrough)
         for ((i, unit) in FluxPlaneMaterial.UNIT_TRIANGLES.withIndex()) {
             val local = Matrix4d(base).translate(0.0, 0.0, (i - 1) * 0.001).mul(unit)
@@ -194,6 +216,9 @@ class FluxCanvas internal constructor(private val lookup: HolderLookup.Provider?
         }
     }
 }
+
+private fun fill(color: FluxColor, through: Boolean) =
+    Material.Text(Component.literal(" "), color.toArgb(), if (through) TextDisplay.FLAG_SEE_THROUGH else 0)
 
 @FluxDsl
 class TransformScope internal constructor(private var target: Matrix4d?) {
@@ -207,11 +232,21 @@ class TransformScope internal constructor(private var target: Matrix4d?) {
     }
 
     fun translate(x: Float, y: Float, z: Float) = translate(x.toDouble(), y.toDouble(), z.toDouble())
-    fun translate(x: Double, y: Double, z: Double) { matrix.translate(x, y, z) }
-    fun rotateX(degrees: Float) { matrix.rotateX(Math.toRadians(degrees.toDouble())) }
-    fun rotateY(degrees: Float) { matrix.rotateY(Math.toRadians(degrees.toDouble())) }
-    fun rotateZ(degrees: Float) { matrix.rotateZ(Math.toRadians(degrees.toDouble())) }
-    fun scale(x: Float, y: Float, z: Float) { matrix.scale(x.toDouble(), y.toDouble(), z.toDouble()) }
+    fun translate(x: Double, y: Double, z: Double) {
+        matrix.translate(x, y, z)
+    }
+    fun rotateX(degrees: Float) {
+        matrix.rotateX(Math.toRadians(degrees.toDouble()))
+    }
+    fun rotateY(degrees: Float) {
+        matrix.rotateY(Math.toRadians(degrees.toDouble()))
+    }
+    fun rotateZ(degrees: Float) {
+        matrix.rotateZ(Math.toRadians(degrees.toDouble()))
+    }
+    fun scale(x: Float, y: Float, z: Float) {
+        matrix.scale(x.toDouble(), y.toDouble(), z.toDouble())
+    }
     fun skew(angleX: Float, angleY: Float) {
         val x = tan(Math.toRadians(angleX.toDouble()))
         val y = tan(Math.toRadians(angleY.toDouble()))

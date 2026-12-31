@@ -23,11 +23,13 @@ class FluxDrawing(level: ServerLevel) : AutoCloseable {
 
     val level get() = checkNotNull(world) { "Drawing closed" }.also { checkThread() }
     val isClosed get() = world == null
+
     /** 结构快照。成员为只读借用的原版模板，后续绘制可能原地更新它们。 */
     val displays: Map<String, Display> get() {
         checkThread()
         return runtime.displays
     }
+
     /** 成功提交时，有序键或 Display 引用变化则加一。属性变化不递增，仅在同一 Drawing 内比较。 */
     val structureVersion: Long get() {
         checkThread()
@@ -37,6 +39,7 @@ class FluxDrawing(level: ServerLevel) : AutoCloseable {
     fun draw(block: FluxCanvas.() -> Unit) = update { Flux.picture(level.registryAccess(), block) }
     fun draw(picture: FluxPicture) = update { picture }
     fun clear() = draw(FluxPicture.EMPTY)
+
     /** 最近一次成功提交的局部图形。与 [displays] 不同，它不会随模板原地更新。 */
     fun snapshot(): FluxPicture {
         check(!isClosed) { "Drawing closed" }

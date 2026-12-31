@@ -51,8 +51,8 @@ internal sealed interface Material {
     class Item(val stack: ItemStack, val context: ItemDisplayContext, val plane: Boolean = false) : Material {
         override val kind get() = DisplayKind.ITEM
 
-        override fun equals(other: Any?) = this === other || other is Item &&
-            plane == other.plane && context == other.context && ItemStack.matches(stack, other.stack)
+        override fun equals(other: Any?) = this === other ||
+            (other is Item && plane == other.plane && context == other.context && ItemStack.matches(stack, other.stack))
 
         override fun hashCode() = 31 * (31 * context.hashCode() + plane.hashCode()) +
             ItemStack.hashItemAndComponents(stack)
