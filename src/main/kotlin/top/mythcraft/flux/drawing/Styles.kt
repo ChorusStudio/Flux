@@ -21,7 +21,9 @@ sealed class DisplayStyle(defaultBrightness: Brightness? = Brightness.FULL_BRIGH
     /** 设置为 false 会清除自定义亮度，恢复环境光。 */
     var fullBright: Boolean
         get() = brightnessOverride == Brightness.FULL_BRIGHT
-        set(value) { brightnessOverride = if (value) Brightness.FULL_BRIGHT else null }
+        set(value) {
+            brightnessOverride = if (value) Brightness.FULL_BRIGHT else null
+        }
 }
 
 sealed class PositionedStyle(defaultBrightness: Brightness? = Brightness.FULL_BRIGHT) :

@@ -90,9 +90,6 @@ class FluxCanvas internal constructor(private val lookup: HolderLookup.Provider?
 
     private fun local(style: PositionedStyle) = next().translate(style.x, style.y, style.z)
 
-    private fun DisplayStyle.spec(matrix: Matrix4d, material: Material, triangle: Boolean = false) =
-        DisplaySpec(matrix, material, billboard, interpolationTicks, brightnessOverride, triangle)
-
     private fun put(key: String, spec: DisplaySpec) {
         check(active) { "Canvas scope expired" }
         require(spec.matrix.isFinite) { "Non-finite geometry at $key" }
@@ -210,6 +207,9 @@ class FluxCanvas internal constructor(private val lookup: HolderLookup.Provider?
         }
     }
 }
+
+private fun DisplayStyle.spec(matrix: Matrix4d, material: Material, triangle: Boolean = false) =
+    DisplaySpec(matrix, material, billboard, interpolationTicks, brightnessOverride, triangle)
 
 private fun fill(color: FluxColor, through: Boolean) =
     Material.Text(Component.literal(" "), color.toArgb(), if (through) TextDisplay.FLAG_SEE_THROUGH else 0)

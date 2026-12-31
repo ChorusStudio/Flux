@@ -86,9 +86,11 @@ class SceneGameTest {
             for (value in listOf(Brightness(0, 15), Brightness(10, 5), null, Brightness.FULL_BRIGHT)) {
                 update(value)
                 check(drawing.structureVersion == version)
-                check(initial.all { (key, entity) ->
-                    drawing.displays[key] === entity && entity.brightnessOverride == value
-                })
+                check(
+                    initial.all { (key, entity) ->
+                        drawing.displays[key] === entity && entity.brightnessOverride == value
+                    }
+                )
             }
             val picture = drawing.snapshot()
             for (invalid in listOf(Brightness(-1, 0), Brightness(0, 16))) {
@@ -96,7 +98,12 @@ class SceneGameTest {
                 check(error is IllegalArgumentException && "panel" in error.message.orEmpty())
                 check(drawing.snapshot() === picture && drawing.structureVersion == version)
             }
-            drawing.draw { rect("panel", 1f, 1f, white) { brightnessOverride = Brightness(7, 7); fullBright = false } }
+            drawing.draw {
+                rect("panel", 1f, 1f, white) {
+                    brightnessOverride = Brightness(7, 7)
+                    fullBright = false
+                }
+            }
             check(initial.getValue("panel").brightnessOverride == null)
             drawing.draw { text("panel", "label") }
             check(initial.getValue("panel").brightnessOverride == Brightness.FULL_BRIGHT)
@@ -169,8 +176,10 @@ class SceneGameTest {
         fun shared(players: List<ServerPlayer>, label: String?) {
             scene.place("team", players, center, orientation) {
                 draws++
-                if (label != null) text("label", label) {
-                    if (label == "two") fullBright = false
+                if (label != null) {
+                    text("label", label) {
+                        if (label == "two") fullBright = false
+                    }
                 }
             }
         }
@@ -182,11 +191,13 @@ class SceneGameTest {
         }
         helper.runAfterDelay(4) {
             original = displays().single()
-            check(draws == 1 && a.tracks(original) && b.tracks(original) && !c.tracks(original))
+            check(draws == 1)
+            check(a.tracks(original) && b.tracks(original) && !c.tracks(original))
             shared(listOf(b, c), "two")
         }
         helper.runAfterDelay(5) {
-            check(displays().single() === original && original.text.string == "two")
+            check(displays().single() === original)
+            check(original.text.string == "two")
             check(original.brightnessOverride == null)
             check(!a.tracks(original) && b.tracks(original) && c.tracks(original))
             shared(listOf(b, c), null)
@@ -201,14 +212,16 @@ class SceneGameTest {
             scene.removeViewer(c)
         }
         helper.runAfterDelay(8) {
-            check(displays().single() === original && original.text.string == "reused")
+            check(displays().single() === original)
+            check(original.text.string == "reused")
             check(a.tracks(original) && b.tracks(original) && !c.tracks(original))
             check(original.brightnessOverride == Brightness.FULL_BRIGHT)
             check(draws == 5)
             shared(emptyList(), "unused")
         }
         helper.runAfterDelay(9) {
-            check(original.isRemoved && draws == 5)
+            check(original.isRemoved)
+            check(draws == 5)
             scene.close()
             helper.succeed()
         }
