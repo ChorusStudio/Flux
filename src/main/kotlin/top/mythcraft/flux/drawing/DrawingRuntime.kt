@@ -62,7 +62,7 @@ internal class DrawingRuntime {
     private fun match(key: String, kind: DisplayKind, create: (DisplayKind) -> Display): Slot {
         val old = slots[key]
         if (old != null && old.usable && old.spec?.material?.kind == kind) return old
-        return Slot(create(kind))
+        return Slot(create(kind).apply { isInvisible = true })
     }
 
     private fun copyPrefix(input: FluxPicture, untilKey: String): LinkedHashMap<String, Slot> {
